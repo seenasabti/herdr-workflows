@@ -36,7 +36,7 @@ Each running agent gets a distinct, persistent Catppuccin pastel color, matched 
 
 Drag the divider between the workflow map and step settings to adjust their heights. The split is remembered in both Graph and List views.
 
-Use the **pop-out icon beside WORKFLOW** to float just the graph/list inside Herdr. Step settings and run controls stay in the sidebar. Selecting a floating node opens its settings there; **Dock back** returns the map above them.
+Use the **pop-out icon beside WORKFLOW** to expand just the graph/list into the center workspace. Step settings and run controls stay in the sidebar. **Restore** switches to a floating view; **Maximize** fills the center again. Selecting a node opens its settings in the sidebar. **Dock back**, or closing Workflows, returns the map to the sidebar and shows your agents again.
 
 Steps run one at a time after their prerequisites finish. Closing the panel keeps runs going; Herdr must remain open for scheduling. Timeouts save a progress report, allow a short handoff, stop the agent and halt the workflow. Retrying includes that report.
 

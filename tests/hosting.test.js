@@ -5,12 +5,17 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
   return next(specifier, context);
 } });
-const { reset, state, uiActions } = await import('./herdr-stub.js');
-const { GraphHost, GraphState, HOST } = await import('../mods/workflows/hosting.js');
+const { reset, state, uiActions, setLayout } = await import('./herdr-stub.js');
+const { GraphHost, GraphState, HOST, MAXIMIZED } = await import('../mods/workflows/hosting.js');
+const { syncWorkflowPanel } = await import('../mods/workflows-tabs/workflow-panel.js');
 const { DRAFT } = await import('../mods/workflows/runner.js');
 const { reorderSteps } = await import('../mods/workflows/graph.js');
 const workflow = () => ({ id: 'wf', name: 'Unsaved workflow', steps: ['a', 'b'].map(id => ({ id, name: id, agent: 'codex', model: id, prompt: 'ONLY ' + id, upstream: [] })) });
 const view = () => ({ w: workflow(), selected: 'a', camera: null });
+const workspaceLayout = (active = 'main', visible = true) => ({ id: 'root', children: [
+  { id: 'panel', hidden: !visible, children: [{ id: 'panel-body', active: 'workflows' }] },
+  { id: 'workflow-workspace', type: 'stack', active, children: [{ id: 'main' }, { id: 'workflow-maximized' }] }
+] });
 
 test('graph pop-out leaves the sidebar open and repeated opens create one graph-only window', () => {
   reset(); const sidebar = new GraphHost(null);
@@ -37,6 +42,98 @@ test('a stale window close cannot clear a replacement, and the sidebar can recov
   assert.equal(state.get(HOST).token, replacement.token);
   state.set(HOST, { ...state.get(HOST), lease: Date.now() - 11000 });
   sidebar.heartbeat(); assert.equal(sidebar.detached(), false);
+});
+
+test('closing the sidebar docks its floating graph without reopening the panel or changing the draft', () => {
+  reset(); const sidebar = new GraphHost(null), draft = workflow();
+  state.set(DRAFT, structuredClone(draft)); sidebar.popOut(600);
+  const overlay = state.get(HOST).overlay;
+  const floating = new GraphHost({ overlay, workflowGraph: true });
+  uiActions.length = 0;
+  sidebar.closePanel(); floating.release();
+  assert.equal(state.get(HOST), null);
+  assert.deepEqual(state.get(DRAFT), draft);
+  assert.deepEqual(uiActions, [{ kind: 'close', id: overlay }, { kind: 'command', name: 'layout.hide', args: { id: 'panel' } }]);
+});
+
+test('native sidebar toggles and switching to Files dock the graph without overriding the chosen panel', () => {
+  for (const panel of [
+    { id: 'panel', hidden: true, children: [{ id: 'panel-body', active: 'workflows' }] },
+    { id: 'panel', hidden: false, children: [{ id: 'panel-body', active: 'files' }] }
+  ]) {
+    reset(); const sidebar = new GraphHost(null); sidebar.popOut(600);
+    const overlay = state.get(HOST).overlay;
+    const floating = new GraphHost({ overlay, workflowGraph: true });
+    assert.equal(floating.reconcilePanel(), false);
+    setLayout(panel); uiActions.length = 0;
+    assert.equal(floating.reconcilePanel(), true);
+    assert.equal(sidebar.detached(), false);
+    assert.deepEqual(uiActions, [{ kind: 'close', id: overlay }]);
+  }
+});
+
+test('detaching uses the full native center workspace when available, preserving the draft and agent view', () => {
+  reset(); setLayout(workspaceLayout()); state.set(DRAFT, workflow());
+  const sidebar = new GraphHost(null); sidebar.popOut(600); sidebar.popOut(600);
+  assert.equal(state.get(MAXIMIZED), true); assert.equal(sidebar.detached(), true);
+  assert.deepEqual(uiActions, [{ kind: 'command', name: 'layout.select', args: { stack: 'workflow-workspace', child: 'workflow-maximized' } }]);
+  setLayout(workspaceLayout('workflow-maximized'));
+  const graph = new GraphHost({ workflowGraph: true, maximized: true });
+  assert.equal(graph.reconcilePanel(), false);
+  graph.dockBack();
+  assert.equal(state.get(HOST), null); assert.equal(state.get(MAXIMIZED), false);
+  assert.ok(uiActions.some(a => a.name === 'layout.select' && a.args.child === 'main'));
+  assert.deepEqual(state.get(DRAFT), workflow());
+});
+
+test('Restore floats the map and Maximize returns it to the center without opening duplicate windows', () => {
+  reset(); setLayout(workspaceLayout());
+  const sidebar = new GraphHost(null); sidebar.popOut(600);
+  setLayout(workspaceLayout('workflow-maximized'));
+  const maximized = new GraphHost({ workflowGraph: true, maximized: true });
+  maximized.restore(600);
+  const overlay = state.get(HOST).overlay;
+  assert.equal(state.get(MAXIMIZED), false);
+  setLayout(workspaceLayout());
+  const floating = new GraphHost({ workflowGraph: true, overlay });
+  const before = structuredClone(state.get(HOST));
+  maximized.heartbeat(); assert.equal(maximized.reconcilePanel(), true);
+  assert.deepEqual(state.get(HOST), before);
+  floating.maximize(); floating.maximize();
+  assert.equal(state.get(MAXIMIZED), true);
+  assert.equal(uiActions.filter(a => a.kind === 'open').length, 1);
+  assert.equal(uiActions.filter(a => a.kind === 'close' && a.id === overlay).length, 1);
+  setLayout(workspaceLayout('workflow-maximized'));
+  assert.equal(maximized.reconcilePanel(), false);
+  assert.equal(state.get(HOST).token, maximized.token);
+});
+
+test('closing the sidebar while maximized restores the agent area and leaves the sidebar closed', () => {
+  reset(); setLayout(workspaceLayout());
+  const sidebar = new GraphHost(null); sidebar.popOut(600);
+  setLayout(workspaceLayout('workflow-maximized'));
+  const graph = new GraphHost({ workflowGraph: true, maximized: true });
+  setLayout(workspaceLayout('workflow-maximized', false)); uiActions.length = 0;
+  assert.equal(graph.reconcilePanel(), true);
+  assert.equal(state.get(HOST), null); assert.equal(state.get(MAXIMIZED), false);
+  assert.deepEqual(uiActions, [{ kind: 'command', name: 'layout.select', args: { stack: 'workflow-workspace', child: 'main' } }]);
+});
+
+test('the visible tab bar docks a maximized map when the cached sidebar closes', () => {
+  reset(); state.set(HOST, { mode: 'workspace' }); state.set(MAXIMIZED, true); state.set(DRAFT, workflow());
+  syncWorkflowPanel({ hidden: true }, { active: 'workflows' }, { id: 'workflow-workspace', active: 'workflow-maximized' });
+  assert.equal(state.get(HOST), null); assert.equal(state.get(MAXIMIZED), false);
+  assert.deepEqual(uiActions, [{ kind: 'command', name: 'layout.select', args: { stack: 'workflow-workspace', child: 'main' } }]);
+  assert.deepEqual(state.get(DRAFT), workflow());
+});
+
+test('tab-bar synchronization leaves an open workflow alone and closes only its owned float on switching panels', () => {
+  reset(); state.set(HOST, { mode: 'floating', overlay: 'owned-graph' }); state.set(MAXIMIZED, false);
+  syncWorkflowPanel({ hidden: false }, { active: 'workflows' }, { id: 'workflow-workspace', active: 'main' });
+  assert.equal(uiActions.length, 0); assert.equal(state.get(HOST).overlay, 'owned-graph');
+  syncWorkflowPanel({ hidden: false }, { active: 'files' }, { id: 'workflow-workspace', active: 'main' });
+  assert.equal(state.get(HOST), null);
+  assert.deepEqual(uiActions, [{ kind: 'close', id: 'owned-graph' }]);
 });
 
 test('unsaved sidebar settings reach the graph and graph selection opens the matching sidebar step', () => {

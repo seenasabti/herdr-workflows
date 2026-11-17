@@ -2,8 +2,9 @@ export const state = new Map();
 export const files = new Map();
 export const uiActions = [];
 export let handler = async () => { throw new Error('Unexpected exec'); };
-let terminalSnapshot = [], machineSnapshot = [{ name: null, layout: 'ready' }];
-export function reset(h) { state.clear(); files.clear(); uiActions.length = 0; handler = h; terminalSnapshot = []; machineSnapshot = [{ name: null, layout: 'ready' }]; }
+const defaultLayout = () => ({ id: 'panel', hidden: false, children: [{ id: 'panel-body', active: 'workflows' }] });
+let terminalSnapshot = [], machineSnapshot = [{ name: null, layout: 'ready' }], layoutSnapshot = defaultLayout();
+export function reset(h) { state.clear(); files.clear(); uiActions.length = 0; handler = h; terminalSnapshot = []; machineSnapshot = [{ name: null, layout: 'ready' }]; layoutSnapshot = defaultLayout(); }
 export function setTerminals(value) { terminalSnapshot = value; }
 export function setMachines(value) { machineSnapshot = value; }
 export const exec = (...args) => handler(...args);
@@ -19,6 +20,8 @@ export const knownAgents = async () => [];
 export const readTextFile = async path => files.get(path) ?? null;
 export const home = () => '/test';
 export const appHome = () => '/app/herdr';
+export const layout = () => structuredClone(layoutSnapshot);
+export const setLayout = value => { layoutSnapshot = structuredClone(value); };
 export const openOverlay = spec => { const id = 'overlay-' + (uiActions.length + 1); uiActions.push({ kind: 'open', id, spec: structuredClone(spec) }); return id; };
 export const closeOverlay = id => uiActions.push({ kind: 'close', id });
 export const run = (name, args) => uiActions.push({ kind: 'command', name, args: structuredClone(args) });

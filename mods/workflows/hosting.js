@@ -1,41 +1,86 @@
-import { shared, setShared, openOverlay, closeOverlay, run } from "herdr";
+import { shared, setShared, openOverlay, closeOverlay, run, layout } from "herdr";
 import { copy, uid } from "./graph.js";
 import { DRAFT } from "./runner.js";
 
 export const HOST = "workflows.panel-host.v1", EDITOR = "workflows.graph-editor.v1", CAMERA = "workflows.graph-camera.v1";
+export const MAXIMIZED = "workflows.graph-maximized.v1";
+const WORKSPACE = "workflow-workspace", GRAPH = "workflow-maximized";
+
+function find(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) { const found = find(child, id); if (found) return found; }
+  return null;
+}
 
 export class GraphHost {
   constructor(props) {
     props ??= {};
     this.overlay = props.overlay;
-    this.floating = Boolean(props.workflowGraph && this.overlay);
-    if (this.floating) {
-      this.token = uid();
-      setShared(HOST, { overlay: this.overlay, token: this.token, lease: Date.now() });
-    }
+    this.maximized = Boolean(props.maximized);
+    this.floating = Boolean(props.workflowGraph && (this.overlay || this.maximized));
+    this.token = uid();
+    if (this.floating && (!this.maximized || this.workspaceActive() && shared(MAXIMIZED))) this.claim();
   }
-  detached() { return !this.floating && Boolean(shared(HOST)?.overlay); }
+  claim() { setShared(HOST, { mode: this.maximized ? "workspace" : "floating", overlay: this.overlay, token: this.token, lease: Date.now() }); }
+  canMaximize() { return Boolean(find(layout(), WORKSPACE)); }
+  workspaceActive() { return find(layout(), WORKSPACE)?.active === GRAPH; }
+  detached() { const host = shared(HOST); return !this.floating && Boolean(host?.overlay || host?.mode === "workspace"); }
   heartbeat() {
+    if (this.maximized && (!this.workspaceActive() || !shared(MAXIMIZED))) return;
     const host = shared(HOST);
     if (this.floating && host?.token === this.token) setShared(HOST, { ...host, lease: Date.now() });
     else if (!this.floating && host && Date.now() - (host.lease ?? 0) > 10000) setShared(HOST, null);
   }
   popOut(width) {
-    if (this.floating || shared(HOST)?.overlay) return;
+    if (this.floating || this.detached()) return;
+    if (this.canMaximize()) this.maximize();
+    else this.restore(width);
+  }
+  maximize() {
+    if (!this.canMaximize()) return;
+    const host = shared(HOST);
+    if (this.floating && host?.token !== this.token || host?.mode === "workspace") return;
+    setShared(MAXIMIZED, true);
+    setShared(HOST, { mode: "workspace", lease: Date.now() });
+    run("layout.select", { stack: WORKSPACE, child: GRAPH });
+    if (host?.overlay) closeOverlay(host.overlay);
+  }
+  restore(width) {
+    const host = shared(HOST);
+    if (this.floating && host?.token !== this.token) return;
+    setShared(MAXIMIZED, false);
+    if (this.canMaximize()) run("layout.select", { stack: WORKSPACE, child: "main" });
     const overlay = openOverlay({ mod: "workflows", kind: "window", key: "workflows-graph", frame: "none",
       width: Math.max(520, Math.min(800, width)), height: 0.64, props: { workflowGraph: true } });
-    setShared(HOST, { overlay, lease: Date.now() });
+    setShared(HOST, { mode: "floating", overlay, lease: Date.now() });
+    if (host?.overlay) closeOverlay(host.overlay);
   }
   release() {
     if (this.floating && shared(HOST)?.token === this.token) setShared(HOST, null);
   }
-  dockBack() {
+  dockBack(showPanel = true) {
     const host = shared(HOST);
     if (this.floating && host?.token !== this.token) return;
+    setShared(MAXIMIZED, false);
+    if (this.canMaximize()) run("layout.select", { stack: WORKSPACE, child: "main" });
     setShared(HOST, null);
     if (host?.overlay) closeOverlay(host.overlay);
-    run("layout.select", { stack: "panel-body", child: "workflows" });
-    run("layout.show", { id: "panel" });
+    if (showPanel) {
+      run("layout.select", { stack: "panel-body", child: "workflows" });
+      run("layout.show", { id: "panel" });
+    }
+  }
+  closePanel() { this.dockBack(false); run("layout.hide", { id: "panel" }); }
+  reconcilePanel() {
+    if (this.maximized) {
+      if (!this.workspaceActive() || !shared(MAXIMIZED)) return true;
+      if (shared(HOST)?.token !== this.token) this.claim();
+    }
+    if (!this.floating || shared(HOST)?.token !== this.token) return false;
+    const root = layout(), panel = find(root, "panel"), body = find(root, "panel-body");
+    if (panel && !panel.hidden && body?.active === "workflows") return false;
+    this.dockBack(false);
+    return true;
   }
 }
 

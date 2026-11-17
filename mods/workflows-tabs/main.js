@@ -1,5 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { agentPastel } from "./colors.js";
+import { syncWorkflowPanel } from "./workflow-panel.js";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
 
@@ -136,6 +137,7 @@ export default class Tabs extends View {
     const panel = find(root, "panel"), body = find(root, "panel-body");
     const enabled = [...new Set([...(shared("workspace.panels") ?? ["files", "changes"]), "workflows"])];
     this.syncPanel(space, panel, body, enabled);
+    syncWorkflowPanel(panel, body, find(root, "workflow-workspace"));
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
       return h_flex().id(`panel-${id}`).h(26).px(8).gap(5).flex_none().items_center().rounded(6)

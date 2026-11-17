@@ -679,5 +679,72 @@
       "/tmp/workflows-footer-compact-280.png",
       "/tmp/workflows-footer-activity-280.png"
     ]
+  },
+  "maximize_and_auto_dock_1_10_0": {
+    "native_checks": "source and installed workflows and workflows-tabs passed",
+    "automated_tests": {
+      "passed": 86,
+      "failed": 0
+    },
+    "center_view": "native workflow-workspace stack shares the exact agent-area bounds",
+    "live_checks": {
+      "initial_maximized": {
+        "mode": "workspace",
+        "maximized": true,
+        "workspace": "workflow-maximized",
+        "sidebar_hidden": false,
+        "sidebar_view": "workflows",
+        "overlays": []
+      },
+      "restored_floating": {
+        "mode": "floating",
+        "maximized": false,
+        "workspace": "main",
+        "sidebar_hidden": false,
+        "sidebar_view": "workflows",
+        "overlays": [
+          "workflows"
+        ]
+      },
+      "maximized_again": {
+        "mode": "workspace",
+        "maximized": true,
+        "workspace": "workflow-maximized",
+        "sidebar_hidden": false,
+        "sidebar_view": "workflows",
+        "overlays": []
+      },
+      "close_button": {
+        "mode": null,
+        "maximized": false,
+        "workspace": "main",
+        "sidebar_hidden": true,
+        "sidebar_view": "workflows",
+        "overlays": []
+      },
+      "native_toggle": {
+        "mode": null,
+        "maximized": false,
+        "workspace": "main",
+        "sidebar_hidden": true,
+        "sidebar_view": "workflows",
+        "overlays": []
+      },
+      "files_tab": {
+        "mode": null,
+        "maximized": false,
+        "workspace": "main",
+        "sidebar_hidden": false,
+        "sidebar_view": "files",
+        "overlays": []
+      }
+    },
+    "draft_library_and_run_state_preserved": true,
+    "agent_tab_and_pane_preserved": true,
+    "screenshots": [
+      "/tmp/workflows-center-maximized-verified.png",
+      "/tmp/workflows-center-restored-verified.png"
+    ],
+    "left_maximized": true
   }
 }
