@@ -44,6 +44,12 @@ Use the **pop-out icon beside WORKFLOW** to expand just the graph/list into the 
 
 Steps run one at a time after their prerequisites finish. Closing the panel keeps runs going; Herdr must remain open for scheduling. Timeouts save a progress report, allow a short handoff, stop the agent and halt the workflow. Retrying includes that report.
 
+Each step starts a fresh conversation. Herdr supplies its workflow and step identity, selected worktree, direct prerequisites and consumers, task, and enabled parent context. Prompts must still state the actual project goal and requirements: agents do not inherit the creator's conversation. Sequential execution does not pass sibling or indirect ancestor results; connect every required producer or explicitly share project files.
+
+New runs save each step's final deliverable under **Result** in Activity, including the final report of an analysis workflow. Agents put the deliverable inside the runtime's handoff delimiters, with a concise summary first. Captured results are limited to 64,000 characters; downstream excerpts to 7,000 per parent and roughly 24,000 total. Large reports need explicit shared-file contracts when later steps require their complete contents. Existing runs keep their original capture settings.
+
+Capture tolerates delayed terminal rendering and long replies by retrying reads and expanding scrollback. Missing results are marked unavailable; terminal excerpts remain diagnostic output. Truncation is explicit. Agents must verify evidence or report missing input rather than assume an upstream task supplied it.
+
 During startup, the runner rechecks readiness and retries a guarded send only when Core confirms nothing was typed. These retries stay in the same terminal and are bounded to four attempts within 60 seconds. If delivery cannot be confirmed, inspect the tab before retrying.
 
 Cancel and Retry verify that the previous agent and its child agents have stopped. A failed shutdown keeps the run halted and available to retry.
@@ -56,6 +62,8 @@ The included `herdr-workflows` skill turns a feature description into a saved wo
 
 For example: **“Use $herdr-workflows to create a workflow for adding Markdown export, including empty-note handling and tests.”** The agent inspects the relevant project, writes the steps and dependencies, then submits them through the skill's helper. The saved definition appears in **Library**, ready to inspect and run. Creation preserves your current draft and does not launch agents.
 
+For **“Use $herdr-workflows to create a workflow for analyzing user friendly-ness of the accord project”**, the skill preserves analysis scope, writes self-contained tasks and connects synthesis to its evidence producers. Findings can stay in captured final replies without changing the project. This produces an expert review; browser observations and source evidence must remain distinct from user research or hosted validation.
+
 Other agents can use the same [JSON input contract](skills/herdr-workflows/references/workflow-input.md). A unique request file and `herdr-workflows.create:<request-id>:<delivery-id>` command produce a correlated receipt. This avoids a shared import-file race and makes retries safe. Acceptance receipts prevent retries from overwriting edits or recreating deleted workflows. Input is bounded and validated by the mod; unknown execution fields and automatic-run options are rejected.
 
 Request and receipt files contain the submitted definition and stay under `data/herdr-workflows/requests/` in the Herdr app home. They are separate from run notes and are retained as local creation history. Keep pending files until their outcome is known; deleting them removes that creation history and retry acknowledgement. The helper's `--dry-run` checks the envelope without contacting Herdr; full step and graph validation happens in the mod.
@@ -67,3 +75,11 @@ No npm dependencies. Run the JavaScript and helper tests with Node.js 22 or newe
 ```sh
 npm test
 ```
+
+With a running local Herdr Core, test the real transport with temporary simulated agents:
+
+```sh
+npm run test:core
+```
+
+This exercises request acceptance/retry, three fresh terminals, multiline prompt delivery, delayed long replies, direct-parent context and final-result persistence. It makes no model calls and leaves the native window and existing workflows alone. It removes its temporary Core terminals and prints the location of its test artifacts. The unit suite also covers blocked agents, cancellation, timeout/retry, model settings, imports and graph editing. Agent behavior requires separate forward tests of the skill and the delivered task packets.

@@ -911,5 +911,87 @@
     "installed_version": "1.12.1",
     "runtime_errors": [],
     "existing_run": "Completed upstream step and failed/pending step state preserved. Retry remains an explicit user action."
+  },
+  "workflow_execution_1_13_0": {
+    "date": "2026-11-17",
+    "findings_and_fixes": [
+      "Fresh sessions now receive workflow/step identity, selected worktree, direct prerequisites/consumers, and explicit context and scheduler boundaries.",
+      "The creation skill carries project purpose, requirements, task type, outputs and checks into every prompt; synthesis dependencies include each required evidence producer.",
+      "Completion can precede terminal rendering. Capture retries reads only, expands history to 4000 lines, and handles wrapped delimiters without accepting echoed instructions.",
+      "New runs capture every requested deliverable, including the final analysis report. Actual findings and essential evidence precede method and coverage.",
+      "Unavailable results and legacy viewport fallbacks are never promoted to substantive downstream summaries.",
+      "Join context reuses short parents\u2019 unused allowance while retaining the 24000-character total and 8500-character section caps."
+    ],
+    "checks": {
+      "javascript_tests_passed": 173,
+      "python_helper_tests_passed": 8,
+      "failed": 0,
+      "native_mod_checks": "Source and installed Workflows mod passed.",
+      "skill_validator": "Source and installed skill passed.",
+      "runtime_errors": []
+    },
+    "native_core_test": {
+      "command": "npm run test:core",
+      "method": "Temporary simulated OSC-status agents; real installed Core transport; no model calls.",
+      "coverage": [
+        "Creation acceptance and request retry",
+        "Three fresh terminals with multiline tasks",
+        "Delayed replies longer than 120 history lines",
+        "Direct-parent context and saved final report",
+        "Generated notes outside the selected project",
+        "Cleanup of every owned temporary terminal"
+      ],
+      "result": "passed"
+    },
+    "skill_forward_test": {
+      "request": "Use $herdr-workflows to create a workflow for analyzing user friendly-ness of the accord project",
+      "method": "Independent creator with the revised skill and read-only source access; no prior review conclusions.",
+      "result": "Five self-contained analysis steps: four independent audits and synthesis connected directly to all four.",
+      "real_creation": "Installed helper acknowledged the exact definition in Library without starting it; existing draft, saved definitions and run snapshots were preserved."
+    },
+    "real_agent_execution": {
+      "method": "Exact runtime-generated task packets executed in fresh ephemeral Codex CLI sessions using read-only sandbox and configured defaults. Completed replies passed through the production collector before building the synthesis packet.",
+      "audits_completed": 4,
+      "captured_audit_characters": {
+        "setup": 4942,
+        "reviews": 6517,
+        "insights": 5524,
+        "access": 5079
+      },
+      "synthesis_input": "29985 characters; every audit included in full after budget redistribution.",
+      "project_changes": "None; source/test evidence only, browser preview unavailable.",
+      "synthesis_result": "Completed in a fifth fresh read-only session; all four audit provenances retained and a 19651-character full report persisted through the production collector without result truncation.",
+      "all_steps_completed": 5
+    },
+    "limits": [
+      "The full Accord assessment used isolated CLI task packets; two focused read-only tasks additionally ran through the production Runner with real interactive Codex and native Core.",
+      "Browser/hosted Jira usability observations are not established by these source-only audits.",
+      "Remote machines and every third-party agent CLI were not live-tested.",
+      "Existing runs retain their original prompts/capture settings; the refined definition is a new saved workflow."
+    ],
+    "real_interactive_runner": {
+      "method": "Production Runner with real interactive Codex and native Core; only tab creation was adapted to headless temporary terminals. Selected source checkout remained read-only.",
+      "steps": [
+        {
+          "id": "audit",
+          "status": "complete",
+          "summaryStatus": "captured"
+        },
+        {
+          "id": "verify",
+          "status": "complete",
+          "summaryStatus": "captured"
+        }
+      ],
+      "prompt_send_calls": 2,
+      "verified": [
+        "Fresh-agent launch/readiness and actual guarded delivery",
+        "Core completion and capture of real terminal-rendered findings",
+        "Dependent task received substantive parent notes",
+        "Final result captured and persisted",
+        "Owned test terminals killed and removed"
+      ],
+      "result": "passed"
+    }
   }
 }
