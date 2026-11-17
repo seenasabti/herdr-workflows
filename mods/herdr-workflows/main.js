@@ -15,6 +15,8 @@ import { consumeCreationRequest } from "./creation.js";
 
 const PRESENTATION = "herdr-workflows.presentation.v1";
 const SECTION_HEIGHT = "herdr-workflows.section-height.v1";
+const LIBRARY_ROW_HEIGHT = 48, LIBRARY_ROW_GAP = 3, LIBRARY_LIST_HEIGHT = 240;
+const ACTIVITY_TEXT_HEIGHT = 230;
 const GRAPH_COMMANDS = ["graph-view", "list-view", "graph-fit", "graph-zoom-in", "graph-zoom-out", "maximize-graph", "restore-graph", "add-step", "independent-step", "move-up", "move-down", "undo"];
 
 export default class Workflows extends View {
@@ -27,7 +29,7 @@ export default class Workflows extends View {
     this.presentation = shared(PRESENTATION) === "list" ? "list" : "graph";
     const sectionHeight = shared(SECTION_HEIGHT);
     this.sectionHeight = Number.isFinite(sectionHeight) && sectionHeight > 0 ? sectionHeight : 350;
-    this.graphScroll = ScrollHandle.new(); this.detailsScroll = ScrollHandle.new();
+    this.graphScroll = ScrollHandle.new(); this.detailsScroll = ScrollHandle.new(); this.libraryScroll = ScrollHandle.new();
     this.pickerHandles = { agent: cx.focus_handle(), model: cx.focus_handle(), speed: cx.focus_handle(), reasoning: cx.focus_handle(), context: cx.focus_handle() };
     this.w = copy(shared(DRAFT) ?? shared(LIBRARY)?.[0] ?? workflow());
     this.selected = this.w.steps[0]?.id;
@@ -312,16 +314,22 @@ export default class Workflows extends View {
   }
   libraryMenu(cx) {
     const t = workflowTheme(), saved = shared(LIBRARY) ?? [], job = this.runner.deletion(this.lastDeleted) ?? this.runner.deletion(this.w.id);
+    const listHeight = Math.min(LIBRARY_LIST_HEIGHT, Math.max(LIBRARY_ROW_HEIGHT, saved.length * (LIBRARY_ROW_HEIGHT + LIBRARY_ROW_GAP) - LIBRARY_ROW_GAP));
     return Popover.new("wf-library").open(Boolean(this.library)).anchor("top_right")
       .on_open_change((open, cx) => { this.library = open; if (open) this.menu = null; cx.notify(); })
-      .trigger(button("library", this.width < 330 ? "" : "Library", () => {}, { glyph: "library", kind: "ghost", small: true, hint: "Open a saved workflow" }))
+      // Base Popover owns its trigger's press. Keep content presses inside
+      // the surface so its ancestor cannot close before a row's click fires.
+      .trigger(button("library", this.width < 330 ? "" : "Library", () => {}, { glyph: "library", kind: "ghost", small: true, hint: "Open a saved workflow", stopMouseDown: false }))
       .content(v_flex().w(Math.max(250, Math.min(360, this.width - 12))).p(8).gap(6).rounded(10).bg(t.popover).border_1().border_color(t.border)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(div().px(6).py(5).font_semibold().text_size(12).child("Your workflows"))
         .child(div().px(6).pb(4).child(hint("Delete removes the workflow’s agents, notes and reports.")))
-        .child(v_flex().max_h(240).overflow_y_scrollbar().gap(3)
+        // Keep a definite viewport and non-shrinking rows: max-height alone
+        // can clip flex children without leaving native scrollable overflow.
+        .child(v_flex().id("wf-library-list").h(listHeight).min_h(0).flex_none().pr(18).overflow_y_scrollbar().mode("always").track_scroll(this.libraryScroll).gap(LIBRARY_ROW_GAP)
           .when(!saved.length, el => el.child(div().p(8).child(hint("Saved workflows will appear here."))))
-          .children(saved.map(w => h_flex().gap(3).items_center()
-            .child(Button.new(`wf-load-${w.id}`).flex_1().min_w(0).px(9).py(9).gap(9).flex().items_center().rounded(7)
+          .children(saved.map(w => h_flex().h(LIBRARY_ROW_HEIGHT).flex_none().gap(3).items_center()
+            .child(Button.new(`wf-load-${w.id}`).flex_1().min_w(0).h_full().px(9).py(9).gap(9).flex().items_center().rounded(7)
               .bg(w.id === this.w.id ? t.selected : t.popover).text_color(t.foreground).hover(el => el.bg(t.hover))
               .disabled(Boolean(this.runner.deletion(w.id))).accessibility_label(`Open ${w.name}`).on_click((_e, cx) => { this.keepDraft(); this.load(w); this.library = false; this.mode = "edit"; cx.notify(); })
               .child(icon("step", 16).text_color(t.muted)).child(v_flex().flex_1().min_w(0).gap(2)
@@ -503,13 +511,23 @@ export default class Workflows extends View {
           .child(hint("At the limit, saves a progress report, allows up to 30 seconds for agent handoff notes, then stops the agent and halts the workflow."))
           .child(hint("Counts from launch, including time waiting for input. Retry uses the saved report. This is a runtime limit, not a dollar budget.")))));
   }
+  reportBody(id, text) {
+    // The viewport stays bounded while its separate text child measures at
+    // full height. Native scrolling then sees all of the captured output.
+    return v_flex().id(`${id}-wheel-boundary`).min_w(0).flex_none()
+      // Let the native child scroll before containing the wheel event. A
+      // handler on the scroller itself could intercept its own scrolling.
+      .on_scroll_wheel((_event, cx) => cx.stop_propagation())
+      .child(v_flex().id(id).h(ACTIVITY_TEXT_HEIGHT).min_h(0).min_w(0).flex_none().pr(18).overflow_y_scrollbar().mode("always")
+        .child(div().w_full().min_w(0).flex_none().text_size(11).line_height(1.45).child(text)));
+  }
   runCard(r) {
     const t = workflowTheme(), status = runStatus(r), complete = r.steps.filter(s => s.status === "complete").length;
     const deletion = this.runner.deletion(r.workflow);
     const active = !["complete", "cancelled"].includes(status);
     const expanded = this.expanded[r.id] ?? active;
     const date = new Date(r.created).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return v_flex().min_w(0).rounded(10).border_1().border_color(["needs_input", "failed", "timing_out", "timeout"].includes(status) ? tint(t.border, t.blocked, 0.4) : t.border).bg(t.surface)
+    return v_flex().min_w(0).flex_none().rounded(10).border_1().border_color(["needs_input", "failed", "timing_out", "timeout"].includes(status) ? tint(t.border, t.blocked, 0.4) : t.border).bg(t.surface)
       .child(h_flex().items_start().min_w(0)
         .child(Button.new(`wf-run-${r.id}`).flex_1().min_w(0).p(12).gap(9).flex().items_start().rounded(9).text_color(t.foreground)
         .hover(el => el.bg(t.hover)).focus(el => el.bg(t.hover)).accessibility_label(`${r.name}: ${status}. ${expanded ? "Collapse" : "Expand"} run`)
@@ -535,7 +553,7 @@ export default class Workflows extends View {
           const exists = this.tabExists(s, r);
           const detail = s.status === "queued" ? s.upstream.length ? `Waiting for ${s.upstream.map(id => r.steps.find(x => x.id === id)?.name ?? "upstream step").join(" + ")}` : "Waiting for its turn"
             : s.status === "complete" ? s.handoff?.summaryStatus === "unavailable" ? "Task complete; result unavailable. Open the tab to inspect its output." : [s.model || "Default model", tuningSummary(s)].filter(Boolean).join(" · ") : s.status === "running" ? "Working in its own tab" : s.status === "needs_input" ? "Open the tab to answer. Following steps will wait." : s.detail;
-          return v_flex().gap(7).pt(10).border_t_1().border_color(t.border)
+          return v_flex().flex_none().gap(7).pt(10).border_t_1().border_color(t.border)
             .child(h_flex().gap(7).items_center()
               .child(div().size(21).flex_none().flex().items_center().justify_center().rounded(6).bg(t.raised).text_color(t.muted).text_size(10).child(String(i + 1)))
               .child(div().min_w(0).flex_1().text_size(12).font_medium().truncate().child(s.name))
@@ -550,15 +568,15 @@ export default class Workflows extends View {
               .when(Boolean(s.handoff), el => el.child(button(`handoff-${r.id}-${s.id}`, this.expandedReports[reportKey + "/handoff"] ? r.captureResults ? "Hide result" : "Hide handoff" : r.captureResults ? "Result" : "Handoff", () => { this.expandedReports[reportKey + "/handoff"] = !this.expandedReports[reportKey + "/handoff"]; }, { small: true, glyph: "prompt", hint: "View this step’s captured output, handoff and observed file changes" })))
               .when(!r.cancelled && s.status === "timing_out" && Boolean(s.timeoutError), el => el.child(button(`retry-stop-${r.id}-${s.id}`, "Retry stop", cx => this.runner.stopTimedOut(r.id, s.id, cx, true), { small: true, glyph: "stop", kind: "danger" })))
               .when(!r.cancelled && (["failed", "timeout"].includes(s.status) || s.status === "needs_input" && s.submittedTurn == null), el => el.child(button(`retry-${r.id}-${s.id}`, "Retry step", cx => this.runner.retry(r.id, s.id, cx), { small: true, glyph: "refresh", disabled: this.runner.busy.has(r.id), hint: s.checkpoint ? "Continue this task in a new session with its saved progress report" : "Retry this step in a fresh session" }))))
-            .when(Boolean(s.checkpoint) && Boolean(this.expandedReports[reportKey]), el => el.child(v_flex().gap(6).p(9).rounded(8).border_1().border_color(t.border).bg(t.canvas)
+            .when(Boolean(s.checkpoint) && Boolean(this.expandedReports[reportKey]), el => el.child(v_flex().min_w(0).flex_none().gap(6).p(9).rounded(8).border_1().border_color(t.border).bg(t.canvas)
               .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.muted).tooltip(s.checkpoint.path).child(s.checkpoint.fileSaved ? s.checkpoint.storageKind === "appdata" ? "Herdr data · " + s.checkpoint.relative.replace(/^data\//, "") : s.checkpoint.relative : "Saved in Activity · report file unavailable"))
                 .child(button(`copy-report-${r.id}-${s.id}`, "", cx => cx.write_to_clipboard(s.checkpoint.text), { small: true, kind: "ghost", glyph: "copy", hint: "Copy progress report" })))
-              .child(div().id(`wf-report-content-${r.id}-${s.id}`).max_h(230).overflow_y_scrollbar().text_size(11).line_height(1.45).child(s.checkpoint.text))
+              .child(this.reportBody(`wf-report-content-${r.id}-${s.id}`, s.checkpoint.text))
               .when(Boolean(s.checkpoint.errors?.length), el => el.child(hint(s.checkpoint.errors.join("\n"))))))
-            .when(Boolean(s.handoff) && Boolean(this.expandedReports[reportKey + "/handoff"]), el => el.child(v_flex().gap(6).p(9).rounded(8).border_1().border_color(t.border).bg(t.canvas)
+            .when(Boolean(s.handoff) && Boolean(this.expandedReports[reportKey + "/handoff"]), el => el.child(v_flex().min_w(0).flex_none().gap(6).p(9).rounded(8).border_1().border_color(t.border).bg(t.canvas)
               .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.muted).tooltip(s.handoff.path).child(s.handoff.fileSaved ? s.handoff.storageKind === "appdata" ? "Herdr data · " + s.handoff.relative.replace(/^data\//, "") : s.handoff.relative : "Handoff saved in Activity"))
                 .child(button(`copy-handoff-${r.id}-${s.id}`, "", cx => cx.write_to_clipboard(s.handoff.text), { small: true, kind: "ghost", glyph: "copy", hint: "Copy step handoff" })))
-              .child(div().id(`wf-handoff-content-${r.id}-${s.id}`).max_h(230).overflow_y_scrollbar().text_size(11).line_height(1.45).child(s.handoff.text))
+              .child(this.reportBody(`wf-handoff-content-${r.id}-${s.id}`, s.handoff.text))
               .when(Boolean(s.handoff.errors?.length), el => el.child(hint(s.handoff.errors.join("\n"))))));
         }))
         .when((active || r.cancelError) && !deletion, el => el.child(button(`cancel-${r.id}`, "Cancel run", cx => this.runner.cancel(r.id, cx), { glyph: "stop", small: true, kind: "danger" }).w_full().mt(2)))
@@ -573,7 +591,7 @@ export default class Workflows extends View {
     const rank = r => runStatus(r) === "needs_input" ? 0 : ["failed", "timeout"].includes(runStatus(r)) ? 1 : !["complete", "cancelled"].includes(runStatus(r)) ? 2 : 3;
     const runs = (this.thisSpace ? all.filter(r => r.space === active?.id) : [...all]).sort((a, b) => rank(a) - rank(b) || b.created - a.created);
     const inProgress = runs.filter(r => !["complete", "cancelled"].includes(runStatus(r))).length;
-    return v_flex().min_w(0).gap(12)
+    return v_flex().min_w(0).flex_none().gap(12)
       .child(h_flex().items_center().gap(7)
         .child(div().flex_1().text_size(11).text_color(t.muted).child(inProgress ? `${inProgress} in progress` : "Recent runs"))
         .child(button("space-filter", this.thisSpace ? "This space" : "All spaces", () => { this.thisSpace = !this.thisSpace; }, { small: true, kind: "ghost", glyph: "folder", hint: "Toggle between this space and all spaces" })))

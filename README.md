@@ -40,6 +40,8 @@ The Workflows panel uses Catppuccin Peach for node selection highlights. Action 
 2. Select each step to configure its prompt and agent. Use **Wait for other steps** to set dependencies and upstream context.
 3. Use the **Save icon**, then **Run** in your selected space and worktree. Follow progress in **Activity**.
 
+Open **Library** to select a saved workflow. Opening preserves the previous draft in Library and does not start a run. The saved list scrolls within a bounded area, with a visible scrollbar; the header and New workflow/Duplicate actions stay outside it.
+
 Drag the divider between the workflow map and step settings to adjust their heights. The split is remembered in both Graph and List views.
 
 Use the **pop-out icon beside WORKFLOW** to expand just the graph/list into the center workspace. Step settings and run controls stay in the sidebar. **Restore** switches to a floating view; **Maximize** fills the center again. Selecting a node opens its settings in the sidebar. **Dock back**, or closing Workflows, returns the map to the sidebar and shows your agents again.
@@ -48,7 +50,7 @@ Steps run one at a time after their prerequisites finish. Closing the panel keep
 
 Each step starts a fresh conversation. Herdr supplies its workflow and step identity, selected worktree, direct prerequisites and consumers, task, and enabled parent context. Prompts must still state the actual project goal and requirements: agents do not inherit the creator's conversation. Sequential execution does not pass sibling or indirect ancestor results; connect every required producer or explicitly share project files.
 
-New runs save each step's final deliverable under **Result** in Activity, including the final report of an analysis workflow. Agents put the deliverable inside the runtime's handoff delimiters, with a concise summary first. Captured results are limited to 64,000 characters; downstream excerpts to 7,000 per parent and roughly 24,000 total. Large reports need explicit shared-file contracts when later steps require their complete contents. Existing runs keep their original capture settings.
+New runs save each step's final deliverable under **Result** in Activity, including the final report of an analysis workflow. Agents put the deliverable inside the runtime's handoff delimiters, with a concise summary first. Expanded Result, Handoff and Report text scrolls within its own pane, with Copy kept above the text. Captured results are limited to 64,000 characters; downstream excerpts to 7,000 per parent and roughly 24,000 total. Large reports need explicit shared-file contracts when later steps require their complete contents. Existing runs keep their original capture settings.
 
 Capture tolerates delayed terminal rendering and long replies by retrying reads and expanding scrollback. Missing results are marked unavailable; terminal excerpts remain diagnostic output. Truncation is explicit. Agents must verify evidence or report missing input rather than assume an upstream task supplied it.
 

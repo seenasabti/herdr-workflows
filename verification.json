@@ -1020,5 +1020,96 @@
       "Visually verified orange selected nodes with neutral workflow icon and Run button.",
       "Installed layout restored byte-for-byte; no layout or global theme changes are included."
     ]
+  },
+  "library_click_1_13_3": {
+    "date": "2026-11-17",
+    "scope": "Library trigger and saved-workflow selection; installed custom mod updated without changing layouts or stored workflow data.",
+    "cause": [
+      "The shared action-button helper stopped left mouse-down before Base Popover could open its trigger.",
+      "Library content presses bubbled to the Popover trigger owner, closing the content before the saved row received click on release."
+    ],
+    "source_contract": "https://github.com/herdrdev/herdr-app/blob/master/vendor/gpui-kit/crates/base/src/popover.rs",
+    "checks": [
+      "The descriptor/event-model regression harness fails three tests against the original code and passes all five against the patch.",
+      "npm test: 178 JavaScript tests and 8 Python helper tests pass.",
+      "Native herdr-app check passes for both source and installed Workflows mod.",
+      "Running app reports no errors after hot reload; visually inspected the Library popup containing the six-step Accord workflow.",
+      "Tests cover opening/closing the trigger, selecting nested row text by stable workflow ID, preserving the prior draft, inert disabled cleanup rows, and default propagation isolation for ordinary actions."
+    ],
+    "limitations": [
+      "The event harness models Base Popover bubbling; it does not exercise native hit-testing.",
+      "No physical mouse or keyboard automation was performed on the macOS desktop. Manual pointer validation remains outstanding."
+    ],
+    "screenshot": "/tmp/herdr-library-click-fixed.png"
+  },
+  "library_scroll_1_13_4": {
+    "date": "2026-11-17",
+    "scope": "Saved-workflow Library popup scrolling; existing click handling preserved.",
+    "changes": [
+      "Definite compact list height capped at 240 logical pixels, stable element ID and retained native ScrollHandle.",
+      "48-pixel non-shrinking rows, with the heading and New workflow/Duplicate actions outside the scrolling viewport.",
+      "Always-visible scrollbar and native wheel/trackpad handling through overflow_y_scrollbar; no custom gesture interception."
+    ],
+    "checks": [
+      "npm test: 180 JavaScript tests and 8 Python helper tests pass.",
+      "New descriptor regressions cover 40 saved workflows, overflow geometry, stable handle reuse, and empty/short lists.",
+      "Native scroll-handle check in the running app moved from the first row to the last row of the existing seven-workflow Library. Compared both screenshots: scrollbar thumb moved and the final saved workflow became visible while heading/footer stayed fixed.",
+      "The temporary read-only scroll-probe command was removed after verification; installed source matches the repository."
+    ],
+    "limitations": [
+      "Native scroll movement was verified programmatically; no physical wheel/trackpad gesture automation was performed."
+    ],
+    "screenshots": [
+      "/tmp/herdr-library-scroll-top.png",
+      "/tmp/herdr-library-scroll-bottom.png"
+    ]
+  },
+  "library_gutter_1_13_5": {
+    "date": "2026-11-17",
+    "change": "Reserved 18 logical pixels on the right of the Library scrolling viewport so row delete actions stay to the left of the overlaid native scrollbar.",
+    "checks": [
+      "All seven existing Library tests pass.",
+      "Native mod check and git diff --check pass.",
+      "Visually inspected the open Library: delete button hit areas have a visible gap before the scrollbar."
+    ],
+    "screenshot": "/tmp/herdr-library-gutter-fixed.png"
+  },
+  "activity_result_scroll_1_13_6": {
+    "date": "2026-11-17",
+    "scope": "Activity Result, legacy Handoff and timeout/progress Report viewers.",
+    "changes": [
+      "Shared reportBody helper gives each viewer a definite 230-pixel native scroll viewport and a separate, unshrunk child containing the complete original text.",
+      "Stable per-run/per-step element IDs preserve independent scroll positions. Text has an 18-pixel gutter; report paths and Copy controls stay outside the scrolling body.",
+      "Activity run and step cards retain natural height so expanded reports also remain reachable through the outer Activity scroll area."
+    ],
+    "checks": [
+      "Two layout regressions fail against the prior implementation; all four Activity-result tests pass with the fix, including complete clipboard content and independent report identities.",
+      "npm test: 184 JavaScript tests and eight Python tests pass.",
+      "Native renderer check passes for the prepared mod.",
+      "A temporary read-only native scroll probe moved the existing Map result to its final file-change lines and back toward its beginning. The screenshots also show independent inner Result and outer Activity scrollbars.",
+      "Temporary probe and sentinel elements were removed after verification; installed main.js matches repository source."
+    ],
+    "limitations": [
+      "No physical wheel/trackpad gesture automation was performed. Native scrolling was exercised programmatically."
+    ],
+    "screenshots": [
+      "/tmp/herdr-result-scroll-before.png",
+      "/tmp/herdr-result-scroll-top.png",
+      "/tmp/herdr-result-scroll-bottom.png",
+      "/tmp/herdr-result-scroll-return-top.png"
+    ]
+  },
+  "activity_wheel_containment_1_13_7": {
+    "date": "2026-11-17",
+    "change": "Result, legacy Handoff and Report text viewers have an enclosing wheel-event boundary. The native child scrolls before the boundary stops bubbling to the outer Activity panel, including at either text edge and with short content.",
+    "checks": [
+      "The wheel-bubbling regression moves both inner and outer scrollers against v1.13.6; the patched binding moves only the inner scroller.",
+      "Tests cover downward and upward boundary events, short content, both Result and Report viewers, and continued outer Activity scrolling when the pointer is outside the text body.",
+      "npm test: 186 JavaScript tests and eight Python helper tests pass.",
+      "Native mod check and a temporary native fixture rendering the Result viewer and its wheel boundary pass."
+    ],
+    "limitations": [
+      "Wheel dispatch is covered by the mod event-model harness. No physical mouse or trackpad gesture was injected into the desktop."
+    ]
   }
 }

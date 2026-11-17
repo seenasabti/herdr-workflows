@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+registerHooks({ resolve(specifier, context, next) {
+  if (specifier === 'herdr') return { url: new URL('./ui-herdr-stub.js', import.meta.url).href, shortCircuit: true };
+  if (specifier === 'gpui-kit' || specifier === 'gpui-base') return { url: new URL('./gpui-stub.js', import.meta.url).href, shortCircuit: true };
+  return next(specifier, context);
+} });
+const { reset, state } = await import('./herdr-stub.js');
+const { pathTo, v_flex, scrollWheel } = await import('./gpui-stub.js');
+const { default: Workflows } = await import('../mods/herdr-workflows/main.js');
+const { Runner, RUNS } = await import('../mods/herdr-workflows/runner.js');
+const longText = Array.from({ length: 160 }, (_, i) => `Evidence line ${i + 1}: inspect the complete workflow and preserve the full captured output.`).join('\n');
+function fixture(id = 'run') {
+  const saved = text => ({ text, path: '/app/report.md', relative: 'data/herdr-workflows/report.md', storageKind: 'appdata', fileSaved: true, errors: [] });
+  return { id, workflow: 'workflow', name: 'Accord analysis', space: 'space', spaceName: 'Accord', folder: '/worktree', created: 1, captureResults: true,
+    steps: [{ id: 'map', name: 'Map journeys', status: 'complete', upstream: [], handoff: saved(longText), checkpoint: saved('Progress report\n' + longText) }] };
+}
+function setup(runs = [fixture()]) {
+  reset(); state.set(RUNS, structuredClone(runs));
+  const expandedReports = Object.fromEntries(runs.flatMap(r => [[r.id + '/map', true], [r.id + '/map/handoff', true]]));
+  return Object.assign(Object.create(Workflows.prototype), { runner: new Runner(), expanded: Object.fromEntries(runs.map(r => [r.id, true])), expandedReports });
+}
+const find = (tree, id) => pathTo(tree, node => node.id === id)?.at(-1);
+function strings(node) { return typeof node === 'string' ? node : (node?.nodes ?? []).map(strings).join(''); }
+
+test('long Result and Report bodies have bounded native viewports around unshrunk complete text', () => {
+  const run = fixture(), view = setup([run]), card = view.runCard(run);
+  for (const [id, text] of [
+    ['wf-handoff-content-run-map', run.steps[0].handoff.text],
+    ['wf-report-content-run-map', run.steps[0].checkpoint.text]
+  ]) {
+    const viewport = find(card, id);
+    assert.ok(viewport);
+    assert.ok(viewport.values.h > 0 && viewport.values.h <= 230, 'a definite viewport must bound long text');
+    assert.ok(Object.hasOwn(viewport.values, 'overflow_y_scrollbar'));
+    assert.equal(viewport.values.mode, 'always');
+    assert.ok(Object.hasOwn(viewport.values, 'flex_none'));
+    assert.ok(viewport.values.pr >= 14, 'text stays clear of the overlaid scrollbar');
+    const content = viewport.nodes.find(node => node && typeof node === 'object');
+    assert.ok(content, 'text needs a separately measured scrolling child');
+    assert.ok(Object.hasOwn(content.values, 'flex_none'));
+    assert.equal(content.values.h, undefined, 'content must grow beyond the viewport without a fixed height');
+    assert.equal(strings(content), text, 'do not shorten, truncate or rewrite captured output');
+  }
+});
+
+test('report identity remains independent per run and per step across rerenders', () => {
+  const first = fixture('first'), second = fixture('second'), view = setup([first, second]);
+  const a = find(view.runCard(first), 'wf-handoff-content-first-map');
+  const b = find(view.runCard(second), 'wf-handoff-content-second-map');
+  assert.ok(a); assert.ok(b); assert.notEqual(a.id, b.id);
+  assert.equal(find(view.runCard(first), a.id).id, a.id);
+  assert.deepEqual(state.get(RUNS), [first, second]);
+});
+
+test('Copy buttons stay outside scrolling bodies and copy complete captured text', () => {
+  const run = fixture(), view = setup([run]), card = view.runCard(run), copied = [];
+  for (const [buttonId, bodyId] of [
+    ['wf-copy-handoff-run-map', 'wf-handoff-content-run-map'],
+    ['wf-copy-report-run-map', 'wf-report-content-run-map']
+  ]) {
+    const buttonPath = pathTo(card, node => node.id === buttonId);
+    assert.ok(buttonPath);
+    assert.ok(!buttonPath.some(node => node.id === bodyId));
+    for (const handler of buttonPath.at(-1).handlers.click) handler({}, { notify() {}, write_to_clipboard(value) { copied.push(value); } });
+  }
+  assert.deepEqual(copied, [run.steps[0].handoff.text, run.steps[0].checkpoint.text]);
+});
+
+test('Activity cards keep their natural height so the outer Activity area can scroll past expanded results', () => {
+  const run = fixture(), view = setup([run]);
+  assert.ok(Object.hasOwn(view.runs().values, 'flex_none'));
+  assert.ok(Object.hasOwn(view.runCard(run).values, 'flex_none'));
+});
+
+
+test('wheel scrolling inside Results and Reports moves only the inner native scroller', () => {
+  const run = fixture(), view = setup([run]);
+  for (const bodyId of ['wf-handoff-content-run-map', 'wf-report-content-run-map']) {
+    for (const [offset, minimum, delta, expected] of [
+      [0, -1000, -40, -40],
+      [-1000, -1000, -40, -1000],
+      [0, -1000, 40, 0],
+      [0, 0, -40, 0]
+    ]) {
+      const activity = v_flex().id('activity').overflow_y_scrollbar().child(view.runCard(run));
+      const body = find(activity, bodyId), text = body.nodes[0];
+      const inner = { offset, minimum }, outer = { offset: -200, minimum: -2000 };
+      scrollWheel(activity, text, { x: 0, y: delta }, new Map([[bodyId, inner], ['activity', outer]]));
+      assert.equal(inner.offset, expected, 'allow native text scrolling before stopping bubbling');
+      assert.equal(outer.offset, -200, 'keep the Activity viewport fixed, including at text boundaries');
+    }
+  }
+});
+
+test('wheel scrolling outside the text body still moves the Activity panel', () => {
+  const run = fixture(), view = setup([run]);
+  const activity = v_flex().id('activity').overflow_y_scrollbar().child(view.runCard(run));
+  const copy = find(activity, 'wf-copy-handoff-run-map');
+  const outer = { offset: -200, minimum: -2000 };
+  scrollWheel(activity, copy, { x: 0, y: -40 }, new Map([['activity', outer]]));
+  assert.equal(outer.offset, -240);
+});

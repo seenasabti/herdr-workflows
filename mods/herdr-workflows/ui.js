@@ -31,7 +31,7 @@ export function badge(status, label = titles[status]) {
     .child(statusIcon(status, 11)).child(label);
 }
 export function button(id, text, action, options = {}) {
-  const t = workflowTheme(), { kind = "secondary", small = false, glyph, disabled = false, hint } = options;
+  const t = workflowTheme(), { kind = "secondary", small = false, glyph, disabled = false, hint, stopMouseDown = true } = options;
   const primary = kind === "primary", ghost = kind === "ghost", danger = kind === "danger";
   const bg = primary ? t.solid : ghost || danger ? t.chrome : t.surface;
   const fg = primary ? t.solid_foreground : danger ? t.blocked : t.foreground;
@@ -42,7 +42,7 @@ export function button(id, text, action, options = {}) {
     .hover(el => el.bg(primary ? tint(t.solid, t.solid_foreground, 0.13) : danger ? tint(t.chrome, t.blocked, 0.12) : t.hover))
     .focus(el => el.border_color(t.accent)).accessibility_label(hint || text || id)
     .when(Boolean(hint), el => el.tooltip(hint))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .when(stopMouseDown, el => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation()))
     .on_click((_e, cx) => { if (!disabled) { action(cx); cx.notify(); } })
     .when(Boolean(glyph), el => el.child(icon(glyph, small ? 13 : 14)))
     .when(Boolean(text), el => el.child(div().min_w(0).truncate().child(text)));
