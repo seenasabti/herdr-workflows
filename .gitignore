@@ -1,0 +1,10 @@
+.DS_Store
+node_modules/
+*.error
+*.log
+.herdr/
+.env
+.env.*
+
+# Herdr writes API declarations for its installed runtime.
+mods/*/gpui-kit.d.ts

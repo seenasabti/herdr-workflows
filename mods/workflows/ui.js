@@ -1,0 +1,52 @@
+import { div, svg } from "gpui-kit";
+import { h_flex, v_flex, Button } from "gpui-base";
+import { theme } from "herdr";
+
+export const titles = { queued: "Queued", launching: "Starting", submitting: "Starting", running: "Running", needs_input: "Needs input", saving_context: "Saving handoff", timing_out: "Saving & stopping", complete: "Complete", failed: "Failed", timeout: "Timed out", cancelled: "Cancelled", cancelling: "Stopping" };
+export function tint(base, color, amount = 0.12) {
+  if (!/^#[a-f\d]{6,8}$/i.test(base ?? "") || !/^#[a-f\d]{6,8}$/i.test(color ?? "")) return base;
+  return "#" + [1, 3, 5].map(i => Math.round(parseInt(base.slice(i, i + 2), 16) * (1 - amount) + parseInt(color.slice(i, i + 2), 16) * amount).toString(16).padStart(2, "0")).join("");
+}
+export const icon = (name, size = 15) => svg(`mods/workflows/icons/${name}.svg`).size(size).flex_none();
+export function colorFor(status) {
+  const t = theme();
+  return ["failed", "timeout", "timing_out", "needs_input"].includes(status) ? t.blocked
+    : status === "complete" ? t.done : ["running", "launching", "submitting", "saving_context"].includes(status) ? t.working : t.muted;
+}
+export function statusIcon(status, size = 13) {
+  const name = status === "complete" ? "check" : ["failed", "needs_input", "timeout"].includes(status) ? "alert"
+    : ["running", "launching", "submitting", "saving_context", "timing_out", "cancelling"].includes(status) ? "spinner" : status === "cancelled" ? "stop" : "clock";
+  return icon(name, size).text_color(colorFor(status)).when(name === "spinner", el => el.spin(1000));
+}
+export function badge(status, label = titles[status]) {
+  const t = theme(), c = colorFor(status);
+  return h_flex().h(22).px(7).gap(5).items_center().flex_none().rounded(6).bg(tint(t.surface, c, 0.11)).text_color(c).text_size(10.5)
+    .child(statusIcon(status, 11)).child(label);
+}
+export function button(id, text, action, options = {}) {
+  const t = theme(), { kind = "secondary", small = false, glyph, disabled = false, hint } = options;
+  const primary = kind === "primary", ghost = kind === "ghost", danger = kind === "danger";
+  const bg = primary ? t.accent : ghost || danger ? t.chrome : t.surface;
+  const fg = primary ? t.accent_foreground : danger ? t.blocked : t.foreground;
+  return Button.new(`wf-${id}`).min_w(0).h(small ? 28 : 34).px(text ? (small ? 8 : 11) : 7).gap(6).flex_none().flex().items_center().justify_center()
+    .rounded(7).border_1().border_color(primary ? t.accent : ghost || danger ? bg : t.border)
+    .bg(bg).text_color(fg).text_size(small ? 11.5 : 12).font_medium().cursor_pointer()
+    .disabled(disabled).when(disabled, el => el.opacity(0.42))
+    .hover(el => el.bg(primary ? tint(t.accent, t.foreground, 0.13) : danger ? tint(t.chrome, t.blocked, 0.12) : t.hover))
+    .focus(el => el.border_color(t.accent)).accessibility_label(hint || text || id)
+    .when(Boolean(hint), el => el.tooltip(hint))
+    .on_click((_e, cx) => { if (!disabled) { action(cx); cx.notify(); } })
+    .when(Boolean(glyph), el => el.child(icon(glyph, small ? 13 : 14)))
+    .when(Boolean(text), el => el.child(div().min_w(0).truncate().child(text)));
+}
+export const label = text => div().text_size(11).font_medium().text_color(theme().muted).child(text);
+export const hint = text => div().text_size(11).line_height(1.4).text_color(theme().muted).child(text);
+export function section(title, description) {
+  return v_flex().gap(3).child(div().font_semibold().text_size(12).child(title)).when(Boolean(description), el => el.child(hint(description)));
+}
+export function runStatus(r) {
+  if (r.cancelError) return "failed";
+  if (r.cancelled) return r.steps.some(s => s.status === "cancelling") ? "cancelling" : "cancelled";
+  for (const status of ["timing_out", "needs_input", "failed", "timeout", "saving_context", "running", "submitting", "launching", "queued"]) if (r.steps.some(s => s.status === status)) return status;
+  return r.steps.every(s => s.status === "complete") ? "complete" : "cancelled";
+}

@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { catalogModels, configuredModel, executionOptions, applyExecutionArgs } from '../mods/workflows/execution.js';
+import { argvFor, validate } from '../mods/workflows/graph.js';
+
+const models = catalogModels({ models: [
+  { slug: 'deep', display_name: 'Deep model', visibility: 'list', supported_reasoning_levels: [{ effort: 'low', description: 'Lighter reasoning' }, { effort: 'high' }, { effort: 'ultra' }], service_tiers: [{ id: 'priority', name: 'Fast', description: 'Faster processing' }] },
+  { slug: 'light', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }], additional_speed_tiers: ['fast'] },
+  { slug: 'hidden', visibility: 'hide', supported_reasoning_levels: [{ effort: 'max' }] }
+] });
+const agent = { key: 'codex', name: 'Codex', installed: true, run: ['codex', '--no-daemon'], modelFlag: '--model', executionKind: 'codex', models, defaultModel: 'deep', fastFeature: true };
+
+test('speed and effort options follow the selected model and installed catalog', () => {
+  assert.equal(models.length, 2);
+  assert.deepEqual(executionOptions(agent, 'deep').efforts.map(o => o.id), ['', 'low', 'high', 'ultra']);
+  assert.deepEqual(executionOptions(agent, 'light').efforts.map(o => o.id), ['', 'low', 'high']);
+  assert.deepEqual(executionOptions(agent, 'light').speeds.map(o => o.id), ['', 'default', 'priority']);
+  assert.deepEqual(executionOptions(agent).efforts.map(o => o.id), ['', 'low', 'high', 'ultra']);
+  assert.deepEqual(executionOptions({ ...agent, defaultModel: '' }).efforts.map(o => o.id), ['', 'low', 'high']);
+  assert.deepEqual(executionOptions(agent, 'unknown-custom-model').efforts.map(o => o.id), ['']);
+  assert.deepEqual(executionOptions(agent, 'unknown-custom-model').speeds.map(o => o.id), ['', 'default']);
+  assert.deepEqual(executionOptions({ ...agent, fastFeature: false }, 'deep').speeds.map(o => o.id), ['', 'default']);
+});
+
+test('Default preserves existing CLI speed, reasoning and unrelated configuration', () => {
+  const argv = ['codex', '-c', 'service_tier="fast"', '--config', 'model_reasoning_effort="xhigh"', '-c', 'approval_policy="on-request"'];
+  assert.deepEqual(applyExecutionArgs(argv, {}, agent, 'deep'), argv);
+  assert.deepEqual(applyExecutionArgs(argv, { speed: '', reasoningEffort: '' }, agent, 'deep'), argv);
+});
+
+test('explicit speed and effort replace conflicting settings using supported Codex arguments', () => {
+  const argv = ['codex', '-c', 'service_tier="fast"', '--config=model_reasoning_effort="xhigh"', '-cfeatures.fast_mode=false', '-c', 'approval_policy="on-request"'];
+  const fast = applyExecutionArgs(argv, { speed: 'priority', reasoningEffort: 'low' }, agent, 'deep');
+  assert.deepEqual(fast, ['codex', '-c', 'approval_policy="on-request"', '--config', 'service_tier="priority"', '--config', 'features.fast_mode=true', '--config', 'model_reasoning_effort="low"']);
+  assert.deepEqual(applyExecutionArgs(['codex'], { speed: 'default' }, agent, 'deep'), ['codex', '--config', 'service_tier="default"']);
+  assert.deepEqual(argvFor(agent, 'light', agent, { speed: 'fast', reasoningEffort: 'high' }), ['codex', '--no-daemon', '--model', 'light', '--config', 'service_tier="priority"', '--config', 'features.fast_mode=true', '--config', 'model_reasoning_effort="high"']);
+  assert.ok(argv.includes('service_tier="fast"'), 'the launcher definition remains unchanged');
+});
+
+test('unsupported model/agent tuning is rejected before a workflow launches', () => {
+  assert.throws(() => applyExecutionArgs(['codex'], { reasoningEffort: 'ultra' }, agent, 'light'), /reasoning effort/);
+  assert.throws(() => applyExecutionArgs(['other-cli'], { speed: 'priority' }, {}, ''), /selected speed/);
+  const s = { id: 'a', name: 'Step', prompt: 'Task', agent: 'codex', model: 'light', speed: 'ultrafast', reasoningEffort: 'ultra', timeout: 30, upstream: [] };
+  const errors = validate({ name: 'Workflow', steps: [s] }, [agent]).join('\n');
+  assert.match(errors, /selected speed is unavailable/); assert.match(errors, /selected reasoning effort is unavailable/);
+});
+
+test('default model metadata respects explicit launcher model and avoids assuming a profile model', () => {
+  const config = 'model = "deep" # default\nmodel_reasoning_effort = "high"\n[projects."/tmp"]\nmodel = "light"';
+  assert.equal(configuredModel(config, ['codex']), 'deep');
+  assert.equal(configuredModel(config, ['codex', '--model', 'light']), 'light');
+  assert.equal(configuredModel(config, ['codex', '-p', 'other-profile']), '');
+  assert.equal(configuredModel('model = \'light\'', ['codex']), 'light');
+});

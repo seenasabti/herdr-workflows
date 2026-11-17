@@ -1,0 +1,609 @@
+{
+  "date": "2026-11-16",
+  "layout": "workflows-desktop",
+  "mods": [
+    "workflows",
+    "workflows-tabs"
+  ],
+  "herdr_check": "passed for both source and installed mods",
+  "automated_tests": {
+    "passed": 11,
+    "failed": 0
+  },
+  "live_handoff": {
+    "run": "mwjlqjbvrazhf3",
+    "space": "sp2df9edc1620a724d0b3e8a52f4bbd433",
+    "cwd": "/private/tmp/herdr-workflows-e2e",
+    "steps": [
+      {
+        "id": "a",
+        "name": "A \u00b7 write marker",
+        "model": "gpt-6.1-sol",
+        "argv": [
+          "codex",
+          "--no-daemon",
+          "--model",
+          "gpt-6.1-sol"
+        ],
+        "tab": "tb75952a6252294707f40274d48d9b39f9",
+        "terminal": "t1x",
+        "attempt": 0,
+        "status": "complete",
+        "submittedTurn": 1,
+        "launched": 1794854012252,
+        "finished": 1794854021691,
+        "completion": {
+          "children": [],
+          "ended": true,
+          "exit_code": null,
+          "reason": "status",
+          "signal": null,
+          "status": "done",
+          "terminal": "t1x",
+          "turn": 2
+        }
+      },
+      {
+        "id": "b",
+        "name": "B \u00b7 inspect marker",
+        "model": "gpt-6.1-terra",
+        "argv": [
+          "codex",
+          "--no-daemon",
+          "--model",
+          "gpt-6.1-terra"
+        ],
+        "tab": "tb082a2d5a379beb929b347dda1f8f6bf0",
+        "terminal": "t1y",
+        "attempt": 0,
+        "status": "complete",
+        "submittedTurn": 1,
+        "launched": 1794854021710,
+        "finished": 1794854028666,
+        "completion": {
+          "children": [],
+          "ended": true,
+          "exit_code": null,
+          "reason": "status",
+          "signal": null,
+          "status": "done",
+          "terminal": "t1y",
+          "turn": 2
+        }
+      }
+    ],
+    "marker": "WORKFLOW_A_OK\n",
+    "b_started_after_a_completed_ms": 19,
+    "fresh_tabs": true,
+    "core_terminals": [
+      {
+        "terminal": "t1x",
+        "step": "a",
+        "attempt": "0"
+      },
+      {
+        "terminal": "t1y",
+        "step": "b",
+        "attempt": "0"
+      }
+    ]
+  },
+  "live_blocked": {
+    "run": "mwjlwsz3a0jfg0",
+    "steps": [
+      {
+        "id": "blocked-a",
+        "status": "needs_input",
+        "terminal": "t22",
+        "tab": "tb29740b245fcd6568e125d8f8b948ded1",
+        "blockedTurn": 2
+      },
+      {
+        "id": "blocked-b",
+        "status": "queued",
+        "terminal": null,
+        "tab": null,
+        "blockedTurn": null
+      }
+    ],
+    "events": [
+      {
+        "at": 1794854304688,
+        "step": "blocked-a",
+        "status": "launching"
+      },
+      {
+        "at": 1794854305549,
+        "step": "blocked-a",
+        "status": "submitting"
+      },
+      {
+        "at": 1794854310392,
+        "step": "blocked-a",
+        "status": "running"
+      },
+      {
+        "at": 1794854310393,
+        "step": "blocked-a",
+        "status": "needs_input"
+      }
+    ]
+  },
+  "verified": [
+    "panel button beside Files and Changes",
+    "panel at 300px width",
+    "saved workflow reopened after hot reload",
+    "continued with panel hidden and after switching spaces",
+    "A and B have distinct prompts, models and fresh tabs",
+    "B launches once after A completion",
+    "A Needs input holds B queued without a terminal",
+    "resuming A after input releases B"
+  ],
+  "not_live_verified": [
+    "remote machines",
+    "other agent CLIs",
+    "process-crash recovery",
+    "timeout and retry (covered by automated tests)"
+  ],
+  "design_update": {
+    "version": "1.1.0",
+    "date": "2026-11-16",
+    "native_check": "passed for source and installed mod",
+    "automated_tests": 11,
+    "inspected_in_Herdr": [
+      "empty state",
+      "Build with two and three steps",
+      "model picker",
+      "saved workflow menu",
+      "collapsed and expanded Activity",
+      "300px and 420px panel widths",
+      "280px minimum panel width"
+    ],
+    "native_editing_verification": "Created the three-step starter, removed its first step, then undid removal; compared the complete restored graph and prompts to the original snapshot.",
+    "runner_changed": false
+  },
+  "deletion_update": {
+    "version": "1.2.0",
+    "date": "2026-11-16",
+    "automated_tests_passed": 18,
+    "native_check": "passed",
+    "live_verified": {
+      "action": "Delete workflow from Activity",
+      "workflow": "delete-check-3b3b992dc6",
+      "run": "mwjqzxp2conygd",
+      "agent": "t28",
+      "tab": "tb4c7d8c9fd564f7d14a6e930eabf0a563",
+      "agent_lookup_after_delete": "not_found (exit 3)",
+      "definition_removed": true,
+      "activity_entries_removed": true,
+      "dependent_never_launched": true,
+      "other_agents_preserved": [
+        "t24",
+        "t25",
+        "t26"
+      ],
+      "cleanup_state": "complete"
+    }
+  },
+  "execution_settings_update": {
+    "version": "1.3.0",
+    "automated_tests_passed": 24,
+    "native_check": "passed",
+    "controls_inspected_at_widths": [
+      300,
+      420
+    ],
+    "live_run": {
+      "workflow": "execution-check-59f0523880",
+      "run": "mwjrgkfm0di3de",
+      "stored_settings": [
+        {
+          "name": "Fast \u00b7 Low",
+          "model": "gpt-6.1-sol",
+          "speed": "priority",
+          "reasoningEffort": "low",
+          "status": "complete",
+          "submittedTurn": 1,
+          "launched": 1794863624819,
+          "finished": 1794863628995
+        },
+        {
+          "name": "Standard \u00b7 High",
+          "model": "gpt-6.1-sol",
+          "speed": "default",
+          "reasoningEffort": "high",
+          "status": "complete",
+          "submittedTurn": 1,
+          "launched": 1794863630025,
+          "finished": 1794863634581
+        }
+      ],
+      "actual_argv": [
+        [
+          "codex",
+          "--no-daemon",
+          "--model",
+          "gpt-6.1-sol",
+          "--config",
+          "service_tier=\"priority\"",
+          "--config",
+          "features.fast_mode=true",
+          "--config",
+          "model_reasoning_effort=\"low\""
+        ],
+        [
+          "codex",
+          "--no-daemon",
+          "--model",
+          "gpt-6.1-sol",
+          "--config",
+          "service_tier=\"default\"",
+          "--config",
+          "model_reasoning_effort=\"high\""
+        ]
+      ],
+      "cli_status_lines": [
+        "GPT-6.1-Sol low Fast",
+        "GPT-6.1-Sol high"
+      ],
+      "both_completed": true,
+      "saved_selections_preserved": true,
+      "b_started_after_a": true
+    }
+  },
+  "step_reordering_update": {
+    "version": "1.4.0",
+    "automated_tests_passed": 30,
+    "native_check": "passed",
+    "live_verified": {
+      "original_order": [
+        "Plan",
+        "Build",
+        "Review"
+      ],
+      "moved_order": [
+        "Build",
+        "Plan",
+        "Review"
+      ],
+      "chain_connections": [
+        [],
+        [
+          "b"
+        ],
+        [
+          "a"
+        ]
+      ],
+      "step_settings_preserved": true,
+      "undo_restored_original": true,
+      "saved_and_reopened_order": true
+    },
+    "automated_coverage": [
+      "branch and join connections preserved",
+      "prerequisite-crossing moves rejected",
+      "independent step priorities",
+      "display order matches scheduler",
+      "existing run snapshots preserved"
+    ]
+  },
+  "graph_view_update": {
+    "version": "1.5.0",
+    "automated_tests_passed": 36,
+    "native_check": "passed for source and installed mod",
+    "native_fixture": "graph-check-ea849fa3c0",
+    "panel_widths_inspected": [
+      300,
+      722
+    ],
+    "verified": [
+      "four-step diamond shows one root, two branches and their join",
+      "selected node settings remain below the graph",
+      "Graph/List switching preserves selected step",
+      "zoom controls change scale and Fit shows the whole graph",
+      "viewing, selecting and zooming preserve exact draft and saved definition",
+      "List preference survived actual source reload (selection reset to first step)"
+    ],
+    "automated_coverage": [
+      "non-overlapping branches",
+      "centered joins",
+      "long-edge bypass lanes",
+      "cycles, self-links, duplicate IDs and dangling edges",
+      "50-step chain fit in a narrow viewport",
+      "pointer-anchored zoom and limits",
+      "reveal selected offscreen node"
+    ],
+    "runner_changed": false,
+    "not_gesture_tested": [
+      "pointer dragging",
+      "physical trackpad pinch"
+    ],
+    "screenshots": [
+      "/tmp/workflows-diamond-wide.png",
+      "/tmp/workflows-diamond-narrow.png",
+      "/tmp/workflows-list-narrow.png",
+      "/tmp/workflows-graph-zoomed.png",
+      "/tmp/workflows-list-after-reload.png"
+    ],
+    "original_draft_restored": true,
+    "temporary_fixture_removed": true
+  },
+  "graph_layout_correction": {
+    "version": "1.5.1",
+    "automated_tests_passed": 39,
+    "native_check": "passed for source and installed mod",
+    "cause": "Nodes within each row were forced into execution order, crossing independent paths.",
+    "corrected": "Independent components have separate columns; branch rows follow parent and child connections.",
+    "regression": "Step 2 \u2192 Step 5 and Step 3 \u2192 Step 1 \u2192 Step 4 stay straight without changing execution priority.",
+    "live_verified": {
+      "steps": 7,
+      "all_current_edges_vertical": true,
+      "draft_preserved_exactly": true,
+      "screenshot": "/tmp/workflows-flow-corrected.png",
+      "herdr_errors": []
+    },
+    "run_order_display": "List and node tooltip; names lead in the graph",
+    "runner_changed": false
+  },
+  "timeout_checkpoint_update": {
+    "version": "1.6.0",
+    "automated_tests_passed": 49,
+    "native_check": "passed for source and installed mod",
+    "checkpoint_grace_seconds": 30,
+    "live_run": "mwjyktnlh4hyrq",
+    "workflow": "timeout-check-6e4462d6e0",
+    "live_verified": {
+      "timeout_minutes": 1,
+      "original_agent": "t2f",
+      "original_agent_stopped": true,
+      "shutdown_after_timeout_ms": 9434,
+      "b_held_queued": true,
+      "report_path": "/private/tmp/herdr-workflows-timeout-e2e/.herdr/workflows/mwjyktnlh4hyrq-1a3o9kr/a-1r9wi7g/attempt-1.md",
+      "report_written": true,
+      "agent_notes_path": "/private/tmp/herdr-workflows-timeout-e2e/.herdr/workflows/mwjyktnlh4hyrq-1a3o9kr/a-1r9wi7g/attempt-1-agent.md",
+      "agent_notes_written": true,
+      "retry_agent": "t2g",
+      "retry_received_original_prompt_and_report": true,
+      "retry_completed": true,
+      "b_completed": true,
+      "b_started_after_retry_completion": true,
+      "b_launch_count": 1,
+      "marker_files": {
+        "progress.txt": "PROGRESS_BEFORE_TIMEOUT",
+        "resumed.txt": "RESUMED_WITH_CONTEXT",
+        "b.txt": "B_AFTER_RETRY"
+      },
+      "screenshots": [
+        "/tmp/workflows-timeout-report-live.png",
+        "/tmp/workflows-timeout-report-narrow.png"
+      ]
+    },
+    "automated_coverage": [
+      "report before shutdown",
+      "child and grandchild agents stopped",
+      "unrelated agents preserved",
+      "bounded handoff watchdog",
+      "input/startup timeout",
+      "late launch stopped before task submission",
+      "late completion cannot release B",
+      "failed shutdown requires Retry stop",
+      "report write failure retains Activity report",
+      "retry prompt carries handoff",
+      "reload during checkpoint",
+      "Cancel during handoff",
+      "failed child discovery does not claim success",
+      "runtime guard remains active after a monitoring failure"
+    ],
+    "not_live_verified": [
+      "remote-machine shutdown",
+      "other agent CLIs",
+      "offline-machine shutdown retry"
+    ],
+    "report_panel_widths_inspected": [
+      300,
+      670
+    ],
+    "draft_unchanged": true,
+    "cleanup": "complete"
+  },
+  "upstream_context_update": {
+    "version": "1.7.0",
+    "automated_tests_passed": 57,
+    "native_check": "passed for source and installed mod",
+    "settings": [
+      "Summary + files",
+      "Files only",
+      "Off"
+    ],
+    "default": "Summary + files for connected steps; no input context for independent steps",
+    "context_scope": "every direct parent, grouped separately at joins",
+    "normal_handoff_extra_model_turns": 0,
+    "live_run": "mwjz7f0ntm4647",
+    "workflow": "context-check-7a5f64fd6c",
+    "live_verified": {
+      "all_steps_complete": true,
+      "a_files": [
+        {
+          "path": "a-only.txt",
+          "change": "added"
+        },
+        {
+          "path": "progress.txt",
+          "change": "modified"
+        }
+      ],
+      "a_summary": "# Step handoff\n\n- Completed: replaced `progress.txt` with `UPSTREAM_ALPHA_7G8` and created `a-only.txt` containing `A_ONLY_7G8`.\n- Files touched: `progress.txt`, `a-only.txt`, and this handoff.\n- Checks: read both files back and asserted exact contents; both passed.\n- Decision: wrote exact requested strings without trailing newlines. No agents launched.\n- Unfinished work: none. Next actions: none.",
+      "a_report_path": "/private/tmp/herdr-workflows-context-e2e/.herdr/workflows/mwjz7f0ntm4647-22vv2i/a-1r9wi7g/attempt-1-completed.md",
+      "a_notes_path": "/private/tmp/herdr-workflows-context-e2e/.herdr/workflows/mwjz7f0ntm4647-22vv2i/a-1r9wi7g/attempt-1-handoff.md",
+      "a_report_written": true,
+      "independent_prompt_is_exact_configured_task": true,
+      "b_received_a_context": true,
+      "b_received_a_file_list": true,
+      "b_excludes_unrelated_file": true,
+      "b_after_a_handoff_and_independent": true,
+      "b_launch_count": 1,
+      "b_result": "UPSTREAM_ALPHA_7G8",
+      "distinct_tabs": true,
+      "screenshots": [
+        "/tmp/workflows-context-menu-fixed.png",
+        "/tmp/workflows-context-handoff-open.png"
+      ]
+    },
+    "automated_coverage": [
+      "real Git baseline: already-dirty, deleted, added, binary, Unicode and committed files",
+      "direct-parent scope and joins",
+      "independent steps receive no prior context",
+      "Files only excludes summaries and summary report links",
+      "Off avoids all context collection and prompt additions",
+      "snapshot settings remain frozen",
+      "unavailable Git and report-write fallback",
+      "collection deadline rejects late attribution",
+      "bounded context size names every parent",
+      "file baseline survives retries"
+    ],
+    "not_live_verified": [
+      "remote machines",
+      "other agent CLIs",
+      "very large repositories"
+    ],
+    "draft_preserved": true,
+    "panel_widths_inspected": [
+      300,
+      670
+    ],
+    "cleanup_state": "complete"
+  },
+  "workflow_notes_cleanup_update": {
+    "version": "1.7.1",
+    "automated_tests_passed": 65,
+    "native_check": "passed for source and installed mod",
+    "live_delete": {
+      "run": "mwk0391bmmd7j2",
+      "workflow": "notes-delete-check-b7f86eda4f",
+      "run_root": "/Users/seena/Documents/accord/.herdr/workflows/mwk0391bmmd7j2-nrykyy",
+      "report_paths": [
+        "/Users/seena/Documents/accord/.herdr/workflows/mwk0391bmmd7j2-nrykyy/a-1r9wi7g/attempt-1-completed.md",
+        "/Users/seena/Documents/accord/.herdr/workflows/mwk0391bmmd7j2-nrykyy/a-1r9wi7g/attempt-1-handoff.md",
+        "/Users/seena/Documents/accord/.herdr/workflows/mwk0391bmmd7j2-nrykyy/a-1r9wi7g/attempt-9-agent.md"
+      ],
+      "keep": "/Users/seena/Documents/accord/.herdr/workflows/mwk0391bmmd7j2-nrykyy/keep-test-marker.txt",
+      "sibling_note": "/Users/seena/Documents/accord/.herdr/workflows/sibling-notes-preservation-test/other-step/attempt-1.md",
+      "project_file": "/Users/seena/Documents/accord/README.md",
+      "project_sha256": "37dc5ff109de698a9f95649d2391c469a638f352073d7dc7468cdf422a3dc4ec",
+      "cleanup_state": "complete",
+      "notes_removed": 3,
+      "generated_notes_removed": true,
+      "non_note_preserved": true,
+      "other_notes_preserved": true,
+      "project_unchanged": true
+    },
+    "older_orphan_notes_removed": [
+      {
+        "workflow": "timeout-check-6e4462d6e0",
+        "run": "mwjyktnlh4hyrq",
+        "folder": "/private/tmp/herdr-workflows-timeout-e2e",
+        "removed": 2
+      },
+      {
+        "workflow": "context-check-7a5f64fd6c",
+        "run": "mwjz7f0ntm4647",
+        "folder": "/private/tmp/herdr-workflows-context-e2e",
+        "removed": 2
+      },
+      {
+        "workflow": "mwjy2efcyuqyop",
+        "run": "mwjziztf7jy5h0",
+        "folder": "/Users/seena/Documents/accord",
+        "removed": 2
+      }
+    ],
+    "automated_coverage": [
+      "all report and retry note names",
+      "project and sibling workflow preservation",
+      "non-note preservation",
+      "symlink directory refusal",
+      "in-flight writes and late-write tombstones",
+      "history-pruned run worktrees",
+      "cleanup failure and Retry delete",
+      "legacy worktree recovery"
+    ],
+    "not_live_verified": [
+      "remote-machine note removal"
+    ],
+    "verification_markers_removed": true,
+    "draft_preserved": true
+  },
+  "external_report_storage_update": {
+    "version": "1.8.0",
+    "automated_tests_passed": 70,
+    "native_check": "passed for source and installed mod",
+    "default_location": "/Users/seena/.config/herdr-app/data/workflows",
+    "new_run": "mwk0ru9gydkzen",
+    "workflow": "appdata-check-e39502f56f",
+    "live_verified": {
+      "steps_complete": true,
+      "report_path": "/Users/seena/.config/herdr-app/data/workflows/mwk0ru9gydkzen-lpobts/a-1r9wi7g/attempt-1-completed.md",
+      "notes_path": "/Users/seena/.config/herdr-app/data/workflows/mwk0ru9gydkzen-lpobts/a-1r9wi7g/attempt-1-handoff.md",
+      "report_exists": true,
+      "notes_exist": true,
+      "agent_reply_parsed": true,
+      "handoff_collection_warnings": [],
+      "child_received_summary_inline": true,
+      "child_received_no_desktop_data_path": true,
+      "no_project_report_directory": true,
+      "deletion_state": "complete",
+      "external_report_removed_on_delete": true,
+      "external_notes_removed_on_delete": true,
+      "screenshot": "/tmp/workflows-herdr-data-report.png"
+    },
+    "legacy_report_files_before_migration": 0,
+    "empty_legacy_directories_removed": 12,
+    "automated_coverage": [
+      "new reports outside project",
+      "legacy report paths and cleanup compatibility",
+      "local app-data writes for remote agents",
+      "path traversal rejection",
+      "no external report path in child prompts",
+      "self-contained retry context",
+      "handoff delimiter parsing and echoed-prompt rejection",
+      "timeout reports and shutdown with reply handoffs"
+    ],
+    "not_live_verified": [
+      "remote machines",
+      "timeout grace period with the new storage (covered by automated tests)"
+    ],
+    "draft_preserved": true
+  },
+  "auto_dismiss_notices_1_8_1": {
+    "automated_tests": {
+      "passed": 73,
+      "failed": 0
+    },
+    "native_checks": "source and installed passed",
+    "duration_ms": 5000,
+    "deletion_fixture": "notice-check-35869894f8",
+    "success_notice_visible_then_dismissed": true,
+    "expired_notice_absent_on_library_reopen": true,
+    "undo_toolbar_inspected_with_empty_workflow": true,
+    "undo_restored_exact_draft": true,
+    "draft_preserved": true,
+    "library_preserved": true,
+    "agents_launched": 0,
+    "screenshots": [
+      "/tmp/workflows-notice-visible.png",
+      "/tmp/workflows-notice-dismissed.png",
+      "/tmp/workflows-notice-library-reopened.png",
+      "/tmp/workflows-undo-toolbar.png"
+    ],
+    "persistent_notices": [
+      "errors",
+      "invalid connections",
+      "active cleanup"
+    ],
+    "automated_coverage": [
+      "expiry without timer reset on rerender",
+      "stale timer cannot dismiss replacement",
+      "manual dismissal and later occurrences"
+    ]
+  }
+}

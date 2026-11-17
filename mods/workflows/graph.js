@@ -1,0 +1,101 @@
+import { applyExecutionArgs, executionOptions, normalizeSpeed } from "./execution.js";
+export const copy = x => JSON.parse(JSON.stringify(x));
+export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+export const activeStates = ["queued", "launching", "submitting", "running", "needs_input", "saving_context", "timing_out", "cancelling"];
+export function step(agent = "") {
+  return { id: uid(), name: "New step", prompt: "", agent, model: "", speed: "", reasoningEffort: "", upstream: [], upstreamContext: "summary_files", timeout: 30 };
+}
+export function workflow(agent = "") {
+  return { id: uid(), name: "Untitled workflow", steps: [step(agent)] };
+}
+export function ordered(steps) {
+  const result = [], done = new Set();
+  while (result.length < steps.length) {
+    // Use the same priority as the sequential scheduler: take the first ready
+    // step after each completion, rather than grouping whole depth layers.
+    const next = steps.find(s => !done.has(s.id) && s.upstream.every(id => done.has(id)));
+    if (!next) return [...result, ...steps.filter(s => !done.has(s.id))];
+    result.push(next); done.add(next.id);
+  }
+  return result;
+}
+export function isChain(steps) {
+  const list = ordered(steps);
+  return list.every((s, i) => s.upstream.length === (i ? 1 : 0) && (!i || s.upstream[0] === list[i - 1].id));
+}
+export function reorderSteps(steps, id, position) {
+  const list = ordered(steps), from = list.findIndex(s => s.id === id);
+  if (from < 0) throw new Error("Select a step to move.");
+  if (!Number.isInteger(position) || position < 0 || position >= list.length) throw new Error(position < 0 ? "This step is already first." : "This step is already last.");
+  if (from === position) return copy(list);
+  const broken = validate({ name: "Workflow", steps }).find(e => e.startsWith("Cycle") || e.includes("missing step") || e.includes("Duplicate step IDs"));
+  if (broken) throw new Error("Fix the workflow’s connections before reordering steps.");
+  const chain = isChain(list), result = copy(list);
+  const [moving] = result.splice(from, 1); result.splice(position, 0, moving);
+  if (chain) result.forEach((s, i) => { s.upstream = i ? [result[i - 1].id] : []; });
+  else {
+    const indexes = new Map(result.map((s, i) => [s.id, i]));
+    for (const s of result) for (const parent of s.upstream) if (indexes.get(parent) >= indexes.get(s.id)) {
+      const name = result.find(p => p.id === parent)?.name || "its upstream step";
+      throw new Error(`“${s.name}” must stay after “${name}”. Change its connections to move it there.`);
+    }
+  }
+  return result;
+}
+export function validate(w, agents) {
+  const errors = [], ids = new Set(w.steps.map(s => s.id));
+  if (!w.name.trim()) errors.push("Give this workflow a name.");
+  if (!w.steps.length) errors.push("Add at least one step.");
+  if (ids.size !== w.steps.length) errors.push("Duplicate step IDs: duplicate this workflow to repair it.");
+  for (const s of w.steps) {
+    const label = s.name.trim() || "Unnamed step";
+    if (!s.name.trim() || !s.prompt.trim() || !s.agent) errors.push(`${label}: name, prompt and agent are required.`);
+    if (s.modelMode === "custom" && !s.model?.trim()) errors.push(`${label}: enter a custom model ID or choose Default model.`);
+    if (s.upstreamContext != null && !["summary_files", "files", "off"].includes(s.upstreamContext)) errors.push(`${label}: choose Summary + files, Files only or Off for upstream context.`);
+    if (agents && !agents.some(a => a.installed && a.key === s.agent)) errors.push(`${label}: agent is not installed on this machine.`);
+    if (agents) {
+      const options = executionOptions(agents.find(a => a.key === s.agent), s.model);
+      if (s.speed && !options.speeds.some(o => o.id === normalizeSpeed(s.speed))) errors.push(`${label}: selected speed is unavailable for this model. Choose Default speed or another model.`);
+      if (s.reasoningEffort && !options.efforts.some(o => o.id === s.reasoningEffort)) errors.push(`${label}: selected reasoning effort is unavailable for this model. Choose Default effort or another model.`);
+    }
+    if (!(Number(s.timeout) >= 1 && Number(s.timeout) <= 180)) errors.push(`${label}: timeout must be 1–180 minutes.`);
+    if (s.upstream.some(id => !ids.has(id))) errors.push(`${label}: a connection points to a missing step.`);
+  }
+  const visiting = new Set(), visited = new Set();
+  function visit(s) {
+    if (visiting.has(s.id)) return true;
+    if (visited.has(s.id)) return false;
+    visiting.add(s.id);
+    if (s.upstream.some(id => { const p = w.steps.find(x => x.id === id); return p && visit(p); })) return true;
+    visiting.delete(s.id); visited.add(s.id); return false;
+  }
+  if (w.steps.some(visit)) errors.push("Cycle detected. Remove a connection before running.");
+  return errors;
+}
+export function ready(run) {
+  if (run.cancelled || run.steps.some(s => ["launching", "submitting", "running", "needs_input", "saving_context", "timing_out", "cancelling", "failed", "timeout"].includes(s.status))) return null;
+  return run.steps.find(s => s.status === "queued" && s.upstream.every(id => run.steps.find(p => p.id === id)?.status === "complete"));
+}
+export function argvFor(agent, model, capability, tuning = {}) {
+  let argv = [...agent.run];
+  const executable = argv[0].split(/[\\/]/).pop().replace(/\.exe$/, "");
+  if (argv.slice(1).some(arg => /^(--resume|--continue|--session-id|--fork|--remote)(=|$)/.test(arg))
+      || executable === "codex" && argv.slice(1).some(arg => ["resume", "fork", "queue"].includes(arg))
+      || executable === "claude" && argv.slice(1).includes("-c")) throw new Error("This agent’s launch command resumes an existing session. Configure a fresh-session launcher in programs.json first.");
+  if ((agent.key === "codex" || executable === "codex") && !argv.includes("--no-daemon")) argv.push("--no-daemon");
+  if (model) {
+    if (!capability?.modelFlag) throw new Error(`${agent.name} does not advertise a supported model argument. Select Default model.`);
+    // Replace a configured default rather than pass conflicting model flags.
+    for (let i = argv.length - 1; i >= 1; i--) {
+      if (/^(--model|-m)=/.test(argv[i])) argv.splice(i, 1);
+      else if (["--model", "-m"].includes(argv[i])) argv.splice(i, 2);
+    }
+    argv.push(capability.modelFlag, model);
+  }
+  return applyExecutionArgs(argv, tuning, capability, model);
+}
+// Only a Core wait for an advanced submitted turn can unlock dependencies.
+export function completed(wait, submittedTurn) {
+  return wait?.ended === true && wait.reason === "status" && ["idle", "done"].includes(wait.status)
+    && Number.isFinite(submittedTurn) && wait.turn > submittedTurn;
+}

@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+registerHooks({ resolve(specifier, context, next) {
+  if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
+  return next(specifier, context);
+} });
+const { reset, state } = await import('./herdr-stub.js');
+const { Runner, RUNS, LIBRARY } = await import('../mods/workflows/runner.js');
+const { saveCheckpoint } = await import('../mods/workflows/checkpoint.js');
+const { runDirectory, stepDirectory, artifactPath, removeArtifactNotes, artifactLocations, withArtifactWrite, ARTIFACT_WRITES, OWNERSHIP } = await import('../mods/workflows/artifacts.js');
+const execute = promisify(execFile), result = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
+const exists = async path => { try { await lstat(path); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
+async function realExec(cmd, args, options) {
+  try { const r = await execute(cmd, args, { cwd: options?.cwd, encoding: 'utf8' }); return { code: 0, stdout: r.stdout, stderr: r.stderr }; }
+  catch (e) { return { code: e.code, stdout: e.stdout ?? '', stderr: e.stderr ?? String(e) }; }
+}
+async function fixture(t) {
+  const folder = await mkdtemp(join(tmpdir(), "workflow notes ' $()-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const run = { id: 'owned-run', workflow: 'owned-workflow', folder, machine: null };
+  const step = { id: 'step' }, dir = join(folder, stepDirectory(run, step));
+  await mkdir(dir, { recursive: true });
+  return { folder, run, dir, location: { run: run.id, folder, machine: null } };
+}
+function context() {
+  const pending = [], cx = { notify() {}, spawn(fn) { pending.push(fn(cx)); } };
+  return { cx, async flush() { while (pending.length) await Promise.all(pending.splice(0)); } };
+}
+const agents = [{ key: 'codex', installed: true, name: 'Codex', run: ['codex'] }];
+const workflow = { id: 'owned-workflow', name: 'Owned', steps: [{ id: 'a', name: 'A', prompt: 'Task', agent: 'codex', model: '', upstream: [], upstreamContext: 'off', timeout: 30 }] };
+
+test('cleanup removes every generated note type and retry attempt, preserving project files and other workflows', async t => {
+  const { folder, dir, location } = await fixture(t); reset(realExec);
+  const names = ['attempt-1.md', 'attempt-1-agent.md', 'attempt-2.md', 'attempt-2-agent.md', 'attempt-2-handoff.md', 'attempt-2-completed.md'];
+  for (const name of names) await writeFile(join(dir, name), 'owned note');
+  await writeFile(join(folder, 'project.txt'), 'project work'); await writeFile(join(dir, 'manual.md'), 'user notes');
+  await writeFile(join(dir, 'attempt-draft.md'), 'user draft');
+  const sibling = join(folder, runDirectory('other-run'), 'other-step'); await mkdir(sibling, { recursive: true });
+  await writeFile(join(sibling, 'attempt-1.md'), 'other workflow');
+  const outside = join(folder, 'outside.md'); await writeFile(outside, 'outside target'); await symlink(outside, join(dir, 'attempt-3.md'));
+  const cleanup = await removeArtifactNotes({ ...location, relative: '../../project.txt' });
+  assert.equal(cleanup.removed, 7);
+  for (const name of [...names, 'attempt-3.md']) assert.equal(await exists(join(dir, name)), false);
+  assert.equal(await readFile(join(folder, 'project.txt'), 'utf8'), 'project work');
+  assert.equal(await readFile(join(dir, 'manual.md'), 'utf8'), 'user notes');
+  assert.equal(await readFile(join(dir, 'attempt-draft.md'), 'utf8'), 'user draft');
+  assert.equal(await readFile(join(sibling, 'attempt-1.md'), 'utf8'), 'other workflow');
+  assert.equal(await readFile(outside, 'utf8'), 'outside target');
+});
+
+test('cleanup prunes only empty generated folders and can retain a directory used by another agent', async t => {
+  const { folder, run, dir, location } = await fixture(t); reset(realExec);
+  await writeFile(join(dir, 'attempt-1.md'), 'note');
+  await removeArtifactNotes(location, true);
+  assert.equal(await exists(dir), true); assert.equal(await exists(join(dir, 'attempt-1.md')), false);
+  await writeFile(join(folder, '.herdr/user-settings.json'), '{}');
+  await removeArtifactNotes(location);
+  assert.equal(await exists(join(folder, runDirectory(run.id))), false);
+  assert.equal(await exists(join(folder, '.herdr/user-settings.json')), true);
+  assert.deepEqual(await removeArtifactNotes(location), { removed: 0 });
+});
+
+test('cleanup refuses symlinked .herdr, workflow, run and step directories without deleting their targets', async t => {
+  for (const kind of ['herdr', 'workflows', 'run', 'step']) {
+    const { folder, run, dir, location } = await fixture(t); reset(realExec);
+    const external = await mkdtemp(join(tmpdir(), 'workflow-outside-')); t.after(() => rm(external, { recursive: true, force: true }));
+    let replaced;
+    if (kind === 'herdr') replaced = join(folder, '.herdr');
+    if (kind === 'workflows') replaced = join(folder, '.herdr/workflows');
+    if (kind === 'run') replaced = join(folder, runDirectory(run.id));
+    if (kind === 'step') replaced = dir;
+    await rm(replaced, { recursive: true }); await symlink(external, replaced);
+    const note = join(external, 'attempt-1.md'); await writeFile(note, 'must survive');
+    await assert.rejects(removeArtifactNotes(location), /symlink/);
+    assert.equal(await readFile(note, 'utf8'), 'must survive');
+  }
+});
+
+test('artifact locations derive the owned directory instead of trusting saved report paths', () => {
+  const roots = artifactLocations([], [{ id: '../bad/run', folder: '/worktree', machine: 'vps', relative: '/project' }]);
+  assert.equal(roots.length, 1); assert.match(roots[0].relative, /^\.herdr\/workflows\/[a-zA-Z0-9_-]+$/);
+  assert.deepEqual(artifactLocations(roots, roots), roots);
+  assert.equal(artifactLocations([], [{ id: 'run', machine: null }]).length, 0);
+});
+
+test('deletion removes notes for pruned runs and retries cleanup failures without forgetting their worktrees', async () => {
+  let fail = true;
+  const cleanups = [];
+  reset(async (cmd, args, options) => {
+    if (cmd === 'hc' && args[0] === 'ls') return result({ terminals: [] });
+    if (cmd === 'sh') { cleanups.push({ args, options }); return fail ? { code: 1, stdout: '', stderr: 'permission denied removing notes' } : result({ removed: 4 }); }
+    assert.fail('Unexpected command');
+  });
+  state.set(LIBRARY, [workflow]);
+  const r = new Runner(), ctx = context(), run = r.start(workflow, agents);
+  assert.equal(state.get(OWNERSHIP)[workflow.id][0].folder, '/worktree');
+  state.set(RUNS, []); r.deleteWorkflow(workflow.id, ctx.cx); await ctx.flush();
+  assert.equal(r.deletion(workflow.id).state, 'failed'); assert.match(r.deletion(workflow.id).error, /permission denied/);
+  assert.equal(state.get(LIBRARY).length, 1); assert.equal(state.get(OWNERSHIP)[workflow.id].length, 1);
+  fail = false; r.deleteWorkflow(workflow.id, ctx.cx); await ctx.flush();
+  assert.equal(r.deletion(workflow.id).state, 'complete'); assert.equal(r.deletion(workflow.id).notesRemoved, 4);
+  assert.deepEqual(state.get(LIBRARY), []); assert.equal(state.get(OWNERSHIP)[workflow.id], undefined);
+  assert.equal(cleanups.at(-1).args[3], '/app/herdr'); assert.equal(cleanups.at(-1).args[4], runDirectory(run.id, 'appdata'));
+});
+
+test('deletion waits for an in-flight write and tombstones prevent notes being recreated afterward', async () => {
+  let release, cleanups = 0;
+  reset(async (cmd, args) => {
+    if (cmd === 'hc' && args[0] === 'ls') return result({ terminals: [] });
+    if (cmd === 'sh') { cleanups++; return result({ removed: 1 }); }
+    assert.fail('Unexpected command');
+  });
+  state.set(LIBRARY, [workflow]);
+  const r = new Runner(), ctx = context(), run = r.start(workflow, agents);
+  const write = withArtifactWrite(run, () => new Promise(resolve => { release = resolve; }));
+  r.deleteWorkflow(workflow.id, ctx.cx); await ctx.flush();
+  assert.equal(r.deletion(workflow.id).state, 'queued'); assert.equal(cleanups, 0); assert.equal(state.get(LIBRARY).length, 1);
+  await assert.rejects(saveCheckpoint(run, { relative: 'ignored', text: 'late' }), /deletion has started/);
+  release(); await write; r.tick(ctx.cx); await ctx.flush();
+  assert.equal(r.deletion(workflow.id).state, 'complete'); assert.equal(cleanups, 1);
+  await assert.rejects(saveCheckpoint(run, { relative: 'ignored', text: 'late' }), /deletion has started/);
+  assert.equal(cleanups, 1); assert.deepEqual(state.get(ARTIFACT_WRITES), {});
+});
+
+test('a reloaded writer lease can expire safely before note cleanup resumes', async () => {
+  reset(async (cmd, args) => cmd === 'sh' ? result({ removed: 0 }) : result({ terminals: [] }));
+  state.set(LIBRARY, [workflow]);
+  const r = new Runner(), ctx = context(); r.start(workflow, agents);
+  state.set(ARTIFACT_WRITES, { abandoned: { workflow: workflow.id, expires: Date.now() - 1 } });
+  r.deleteWorkflow(workflow.id, ctx.cx); await ctx.flush();
+  assert.equal(r.deletion(workflow.id).state, 'complete'); assert.deepEqual(state.get(ARTIFACT_WRITES), {});
+});
+
+test('legacy worktree locations can be recovered from an owned agent before its record is removed', async () => {
+  const cleaned = [];
+  reset(async (cmd, args) => {
+    if (cmd === 'sh') { cleaned.push(args[3]); return result({ removed: 2 }); }
+    if (args[0] === 'ls') return result({ terminals: [{ address: 'legacy' }] });
+    if (args[0] === 'get') return result({ address: 'legacy', state: 'finished', cwd: '/legacy worktree', labels: { 'workflows.workflow': workflow.id, 'workflows.run': 'legacy-run' } });
+    if (args[0] === 'rm') return result(null);
+    assert.fail('Unexpected command');
+  });
+  state.set(LIBRARY, [workflow]); state.set(OWNERSHIP, { [workflow.id]: [{ id: 'legacy-run', machine: null }] });
+  const r = new Runner(), ctx = context(); r.deleteWorkflow(workflow.id, ctx.cx); await ctx.flush();
+  assert.equal(r.deletion(workflow.id).state, 'complete'); assert.deepEqual(cleaned, ['/legacy worktree']);
+});
+
+test('new app-data notes stay outside the project and deletion preserves other Herdr data', async t => {
+  const { folder, run, dir } = await fixture(t); reset(realExec);
+  const app = join(folder, 'Herdr app data'), external = { ...run, machine: 'remote', artifactStore: { kind: 'appdata', folder: app, machine: null } };
+  const step = { id: 'step' }, report = artifactPath(external, stepDirectory(external, step) + '/attempt-1.md');
+  await mkdir(join(app, stepDirectory(external, step)), { recursive: true });
+  await writeFile(report, 'external note'); await writeFile(join(dir, 'attempt-1.md'), 'legacy note');
+  await writeFile(join(app, 'data/unrelated.json'), '{}');
+  const location = artifactLocations([], [external])[0];
+  assert.equal(location.machine, null); assert.equal(location.kind, 'appdata');
+  await removeArtifactNotes(location);
+  assert.equal(await exists(report), false); assert.equal(await exists(join(dir, 'attempt-1.md')), true);
+  assert.equal(await exists(join(app, 'data/unrelated.json')), true); assert.equal(await exists(join(app, 'data')), true);
+});
+
+test('app-data writers stay local for remote workflows and reject paths outside the owned run', async () => {
+  const writes = [];
+  reset(async (cmd, args) => { writes.push([cmd, ...args]); return result({}); });
+  const r = new Runner(), run = r.start(workflow, agents); run.machine = 'remote';
+  const relative = stepDirectory(run, { id: 'a' }) + '/attempt-1.md';
+  await saveCheckpoint(run, { relative, text: 'handoff' });
+  assert.match(writes[0][2], /\/app\/herdr\/data\/workflows\//); assert.doesNotMatch(writes[0][2], /'--on'/);
+  await assert.rejects(saveCheckpoint(run, { relative: runDirectory(run.id, 'appdata') + '/../project.md', text: 'unsafe' }), /outside this run/);
+  assert.equal(writes.length, 1);
+});

@@ -1,0 +1,138 @@
+import { exec, shared, setShared, appHome } from "herdr";
+
+export const OWNERSHIP = "workflows.ownership.v1";
+export const ARTIFACT_WRITES = "workflows.artifact-writes.v1";
+const DELETIONS = "workflows.deletions.v1";
+function slug(value) {
+  let hash = 2166136261;
+  for (const c of String(value)) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
+  return String(value).replace(/[^a-z0-9_-]/gi, "-").slice(0, 32) + "-" + (hash >>> 0).toString(36);
+}
+export const newArtifactStore = () => ({ kind: "appdata", folder: appHome(), machine: null });
+export const storeFor = run => run.artifactStore ?? { kind: "worktree", folder: run.folder, machine: run.machine ?? null };
+export const runDirectory = (id, kind = "worktree") => `${kind === "appdata" ? "data/workflows" : ".herdr/workflows"}/${slug(id)}`;
+export const stepDirectory = (run, step) => `${runDirectory(run.id, storeFor(run).kind)}/${slug(step.id)}`;
+export const artifactPath = (run, relative) => {
+  const store = storeFor(run), prefix = runDirectory(run.id, store.kind) + "/";
+  if (typeof relative !== "string" || !relative.startsWith(prefix) || relative.slice(prefix.length).split("/").some(part => !part || part === "." || part === "..")) throw new Error("Report path is outside this run’s owned notes directory.");
+  return `${store.folder.replace(/[\\/]$/, "")}/${relative}`;
+};
+
+export function rememberArtifacts(run) {
+  const owners = shared(OWNERSHIP) ?? {}, entries = owners[run.workflow] ?? [];
+  const index = entries.findIndex(r => r.id === run.id && (r.machine ?? null) === (run.machine ?? null));
+  const entry = { ...(index < 0 ? {} : entries[index]), id: run.id, machine: run.machine ?? null, folder: run.folder,
+    ...(run.artifactStore ? { artifactStore: { ...run.artifactStore } } : {}) };
+  if (index < 0) entries.push(entry); else entries[index] = entry;
+  owners[run.workflow] = entries; setShared(OWNERSHIP, owners);
+}
+export function artifactLocations(previous = [], records = []) {
+  const result = new Map();
+  for (const r of [...previous, ...records]) {
+    const id = r.run ?? r.id;
+    const kind = r.kind ?? r.artifactStore?.kind ?? "worktree";
+    const folder = r.kind ? r.folder : r.artifactStore?.folder ?? r.folder;
+    if (typeof id !== "string" || !id || typeof folder !== "string" || !folder) continue;
+    const location = { run: id, kind, machine: kind === "appdata" ? null : r.machine ?? null, folder, relative: runDirectory(id, kind) };
+    const key = JSON.stringify([location.kind, location.machine, location.folder, id]);
+    result.set(key, { ...location, ...(!result.has(key) && r.cleaned ? { cleaned: true, removed: r.removed ?? 0 } : result.get(key)?.cleaned ? { cleaned: true, removed: result.get(key).removed } : {}) });
+  }
+  return [...result.values()];
+}
+export async function withArtifactWrite(run, action) {
+  if ((shared(DELETIONS) ?? {})[run.workflow]) throw new Error("Workflow deletion has started; no new notes will be written.");
+  rememberArtifacts(run);
+  const token = Date.now().toString(36) + Math.random().toString(36).slice(2);
+  const writers = shared(ARTIFACT_WRITES) ?? {};
+  // exec's report write is capped at four seconds. This longer lease also
+  // covers a cancelled/reloaded view whose finally callback cannot run.
+  writers[token] = { workflow: run.workflow, run: run.id, expires: Date.now() + 30000 };
+  setShared(ARTIFACT_WRITES, writers);
+  try { return await action(); }
+  finally { const current = shared(ARTIFACT_WRITES) ?? {}; delete current[token]; setShared(ARTIFACT_WRITES, current); }
+}
+export function pendingArtifactWrites(workflow) {
+  const writers = shared(ARTIFACT_WRITES) ?? {}, active = [];
+  let changed = false;
+  for (const [token, writer] of Object.entries(writers)) {
+    if (writer.expires <= Date.now()) { delete writers[token]; changed = true; }
+    else if (writer.workflow === workflow) active.push(writer);
+  }
+  if (changed) setShared(ARTIFACT_WRITES, writers);
+  return active;
+}
+
+// Operate inside the verified run directory and delete only filenames created
+// by Workflows. No cached report path, recursive rm, or symlink traversal.
+export const REMOVE_NOTES = `set -eu
+worktree=$1
+relative=$2
+preserve_dirs=$3
+kind=$4
+case "$kind" in appdata) prefix=data/workflows; first=data;; worktree) prefix=.herdr/workflows; first=.herdr;; *) echo 'Invalid workflow storage kind' >&2; exit 2;; esac
+case "$relative" in "$prefix"/*) ;; *) echo 'Invalid workflow notes directory' >&2; exit 2;; esac
+run_name=\${relative#"$prefix"/}
+case "$run_name" in ''|*/*|*[!a-zA-Z0-9_-]*) echo 'Invalid workflow run directory' >&2; exit 2;; esac
+if [ ! -e "$worktree" ] && [ ! -L "$worktree" ]; then
+  probe=$worktree
+  while [ ! -e "$probe" ] && [ ! -L "$probe" ]; do
+    next=$(dirname -- "$probe")
+    if [ "$next" = "$probe" ]; then echo 'Cannot inspect the workflow worktree' >&2; exit 2; fi
+    probe=$next
+  done
+  # An inaccessible ancestor is an error, rather than proof the notes are gone.
+  (cd -- "$probe")
+  echo '{"removed":0}'
+  exit 0
+fi
+cd -- "$worktree"
+base=$(pwd -P)
+for parent in "$first" "$prefix" "$relative"; do
+  if [ -L "$parent" ]; then echo 'Workflow notes path is a symlink; resolve it before Retry delete' >&2; exit 2; fi
+  if [ ! -e "$parent" ]; then echo '{"removed":0}'; exit 0; fi
+  if [ ! -d "$parent" ]; then echo 'Workflow notes path is not a directory' >&2; exit 2; fi
+done
+cd -- "$relative"
+expected="\${base%/}/$relative"
+if [ "$(pwd -P)" != "$expected" ]; then echo 'Workflow notes path changed during cleanup' >&2; exit 2; fi
+removed=0
+for entry in ./*; do
+  if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi
+  name=\${entry#./}
+  case "$name" in *[!a-zA-Z0-9_-]*) continue;; esac
+  case "$name" in *-*) ;; *) continue;; esac
+  if [ -L "$entry" ]; then echo 'Workflow step notes directory is a symlink; resolve it before Retry delete' >&2; exit 2; fi
+  if [ ! -d "$entry" ]; then continue; fi
+  cd -- "$entry"
+  if [ "$(pwd -P)" != "$expected/$name" ]; then echo 'Workflow step notes path changed during cleanup' >&2; exit 2; fi
+  for note in ./attempt-*.md; do
+    if [ ! -e "$note" ] && [ ! -L "$note" ]; then continue; fi
+    number=\${note#./attempt-}
+    number=\${number%.md}
+    case "$number" in *-agent) number=\${number%-agent};; *-handoff) number=\${number%-handoff};; *-completed) number=\${number%-completed};; esac
+    case "$number" in ''|0*|*[!0-9]*) continue;; esac
+    if [ -d "$note" ] && [ ! -L "$note" ]; then echo 'A generated notes filename is a directory; inspect it before Retry delete' >&2; exit 2; fi
+    rm -f -- "$note"
+    removed=$((removed + 1))
+  done
+  cd -- ..
+  if [ "$preserve_dirs" != 1 ]; then rmdir -- "$name" 2>/dev/null || true; fi
+done
+cd -- ..
+if [ "$(pwd -P)" != "\${base%/}/$prefix" ]; then echo 'Workflow notes parent changed during cleanup' >&2; exit 2; fi
+if [ "$preserve_dirs" != 1 ]; then
+  rmdir -- "$run_name" 2>/dev/null || true
+  cd -- "$base"
+  rmdir -- "$prefix" 2>/dev/null || true
+  if [ "$kind" = worktree ]; then rmdir -- .herdr 2>/dev/null || true; fi
+fi
+printf '{"removed":%s}\\n' "$removed"
+`;
+export async function removeArtifactNotes(location, preserveDirectories = false) {
+  if (typeof location.run !== "string" || !location.run || typeof location.folder !== "string" || !/^(\/|[a-zA-Z]:[\\/]|\\\\)/.test(location.folder)) throw new Error("The workflow notes worktree is not an absolute path.");
+  const kind = location.kind ?? "worktree";
+  if (!["appdata", "worktree"].includes(kind)) throw new Error("Unknown workflow notes storage kind.");
+  const result = await exec("sh", ["-c", REMOVE_NOTES, "workflows-note-cleanup", location.folder, runDirectory(location.run, kind), preserveDirectories ? "1" : "0", kind], { on: kind === "appdata" ? null : location.machine ?? null, timeout: 10000 });
+  if (result.code !== 0) throw new Error(result.stderr || `Could not remove workflow notes in ${location.folder}.`);
+  return JSON.parse(result.stdout.trim());
+}

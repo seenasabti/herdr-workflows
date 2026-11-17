@@ -1,0 +1,74 @@
+const effortNames = { none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Maximum", ultra: "Ultra" };
+export const effortName = value => effortNames[value] ?? value;
+export const speedName = value => ({ default: "Standard", standard: "Standard", priority: "Fast", fast: "Fast", ultrafast: "Ultrafast" })[value] ?? value;
+export const normalizeSpeed = value => value === "fast" ? "priority" : value === "standard" ? "default" : value;
+
+export function catalogModels(data) {
+  return (data?.models ?? []).filter(m => m.visibility === "list").map(m => ({
+    id: m.slug, name: m.display_name || m.slug,
+    reasoningLevels: (m.supported_reasoning_levels ?? []).map(r => ({ id: r.effort, name: effortName(r.effort), description: r.description })),
+    speeds: (m.service_tiers?.length ? m.service_tiers : (m.additional_speed_tiers ?? []).map(id => ({ id: normalizeSpeed(id), name: speedName(id), description: "Faster processing with higher usage" })))
+      .map(t => ({ id: normalizeSpeed(t.id), name: t.name || speedName(t.id), description: t.description })),
+    defaultReasoning: m.default_reasoning_level
+  }));
+}
+
+// Best-effort display metadata only. Default selections never override CLI configuration.
+export function configuredModel(text, argv = []) {
+  let explicit = "";
+  for (let i = 1; i < argv.length; i++) {
+    if (["-m", "--model"].includes(argv[i])) explicit = argv[i + 1] || "";
+    else if (/^(--model|-m)=/.test(argv[i])) explicit = argv[i].slice(argv[i].indexOf("=") + 1);
+  }
+  if (explicit) return explicit;
+  if (argv.some(a => ["-p", "--profile", "--oss", "--local-provider"].includes(a) || a.startsWith("--profile="))) return "";
+  const root = (text ?? "").split(/^\s*\[/m)[0];
+  const match = root.match(/^\s*model\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*(?:#.*)?$/m);
+  if (!match) return "";
+  try { return match[1][0] === '"' ? JSON.parse(match[1]) : match[1].slice(1, -1); } catch { return ""; }
+}
+
+export function executionOptions(agent, model = "") {
+  const defaults = {
+    speeds: [{ id: "", name: "Default speed", description: "Use your agent’s configured speed" }],
+    efforts: [{ id: "", name: "Default effort", description: "Use your agent’s configured reasoning effort" }]
+  };
+  if (agent?.executionKind !== "codex") return defaults;
+  const models = agent.models ?? [];
+  const selected = models.find(m => m.id === (model || agent.defaultModel));
+  const common = key => models.length ? (models[0][key] ?? []).filter(o => models.every(m => (m[key] ?? []).some(x => x.id === o.id))) : [];
+  // An unknown custom model gets no speculative performance options.
+  const efforts = selected?.reasoningLevels ?? (model ? [] : common("reasoningLevels"));
+  const speeds = selected?.speeds ?? (model ? [] : common("speeds"));
+  return {
+    speeds: [...defaults.speeds, { id: "default", name: "Standard", description: "Use standard processing" }, ...speeds.filter(t => t.id !== "default" && (t.id !== "priority" || agent.fastFeature) && (t.id !== "ultrafast" || agent.ultrafastFeature))],
+    efforts: [...defaults.efforts, ...efforts]
+  };
+}
+
+export function applyExecutionArgs(argv, tuning, agent, model) {
+  const speed = normalizeSpeed(tuning?.speed || ""), effort = tuning?.reasoningEffort || "";
+  if (!speed && !effort) return argv;
+  const options = executionOptions(agent, model);
+  if (!options.speeds.some(o => o.id === speed)) throw new Error("This model or agent does not support the selected speed. Choose Default speed or another model.");
+  if (!options.efforts.some(o => o.id === effort)) throw new Error("This model or agent does not support the selected reasoning effort. Choose Default effort or another model.");
+  const result = [...argv];
+  const set = (key, value) => {
+    // Replace only the chosen setting; preserve other launcher configuration.
+    for (let i = result.length - 1; i >= 1; i--) {
+      if (["-c", "--config"].includes(result[i]) && result[i + 1]?.split("=")[0].trim() === key) result.splice(i, 2);
+      else if (result[i].startsWith("--config=") && result[i].slice(9).split("=")[0].trim() === key) result.splice(i, 1);
+      else if (/^-c[^-]/.test(result[i]) && result[i].slice(2).split("=")[0].trim() === key) result.splice(i, 1);
+    }
+    result.push("--config", `${key}=${JSON.stringify(value)}`);
+  };
+  if (speed) {
+    set("service_tier", speed);
+    if (speed === "priority") set("features.fast_mode", true);
+    if (speed === "ultrafast") set("features.ultrafast_mode", true);
+  }
+  if (effort) set("model_reasoning_effort", effort);
+  return result;
+}
+
+export const tuningSummary = s => [s.speed ? speedName(s.speed) : "", s.reasoningEffort ? `${effortName(s.reasoningEffort)} reasoning` : ""].filter(Boolean).join(" · ");

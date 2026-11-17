@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { validate, ordered, ready, completed, argvFor, isChain, reorderSteps } from '../mods/workflows/graph.js';
+const s = (id, upstream = [], status = 'queued') => ({ id, name: id, prompt: 'Prompt ' + id, agent: 'codex', model: '', timeout: 30, upstream, status });
+
+test('branches and joins wait for every parent and launch one step at a time', () => {
+  const run = { steps: [s('join', ['left', 'right']), s('right', ['root']), s('root'), s('left', ['root'])] };
+  assert.equal(ready(run).id, 'root');
+  run.steps[2].status = 'running'; assert.equal(ready(run), null);
+  run.steps[2].status = 'complete'; assert.equal(ready(run).id, 'right');
+  run.steps[1].status = 'complete'; assert.equal(ready(run).id, 'left');
+  run.steps[3].status = 'complete'; assert.equal(ready(run).id, 'join');
+  assert.equal(ordered(run.steps)[0].id, 'root');
+});
+test('blocked, failed, timed out and cancelled runs never launch dependents', () => {
+  for (const status of ['needs_input', 'failed', 'saving_context', 'timing_out', 'timeout', 'submitting', 'launching', 'cancelling']) {
+    assert.equal(ready({ steps: [s('a', [], status), s('b', ['a'])] }), null);
+  }
+  assert.equal(ready({ cancelled: true, steps: [s('a')] }), null);
+});
+test('validation rejects cycles, dangling edges, missing settings and bad timeouts', () => {
+  const steps = [s('a', ['b']), s('b', ['a'])];
+  assert.match(validate({ name: 'cycle', steps }).join(), /Cycle/);
+  steps[0].upstream = ['missing']; steps[1].prompt = ''; steps[1].timeout = 0;
+  const errors = validate({ name: '', steps }, []).join();
+  for (const expected of [/name/i, /missing step/, /prompt/, /timeout/, /not installed/]) assert.match(errors, expected);
+  assert.match(validate({ name: 'custom', steps: [{ ...s('a'), modelMode: 'custom', model: '' }] }).join(), /custom model ID/);
+});
+test('startup idle, unrelated waits, exit and blocked never count as completion', () => {
+  const wait = { ended: true, reason: 'status', status: 'idle', turn: 3 };
+  assert.equal(completed(wait, 3), false);
+  assert.equal(completed(wait, undefined), false);
+  assert.equal(completed({ ...wait, turn: 4, status: 'blocked' }, 3), false);
+  assert.equal(completed({ ...wait, turn: 4, reason: 'exit' }, 3), false);
+  assert.equal(completed({ ...wait, turn: 4, reason: 'message' }, 3), false);
+  assert.equal(completed({ ...wait, turn: 4, ended: false }, 3), false);
+  assert.equal(completed({ ...wait, turn: 4 }, 3), true);
+  assert.equal(completed({ ...wait, turn: 4, status: 'done' }, 3), true);
+});
+test('CLI model arguments preserve fresh Codex sessions and replace default overrides', () => {
+  const a = { key: 'codex', run: ['codex', '-m', 'old'] };
+  assert.deepEqual(argvFor(a, 'new', { modelFlag: '--model' }), ['codex', '--no-daemon', '--model', 'new']);
+  assert.deepEqual(argvFor({ ...a, run: ['codex'] }, '', {}), ['codex', '--no-daemon']);
+  assert.throws(() => argvFor(a, 'custom', {}), /supported model argument/);
+  assert.deepEqual(argvFor({ key: 'custom-codex', run: ['/bin/codex'] }, '', {}), ['/bin/codex', '--no-daemon']);
+  assert.throws(() => argvFor({ key: 'codex', run: ['codex', 'resume', '--last'] }, '', {}), /existing session/);
+});
+
+test('reordering a chain changes its execution sequence and preserves each step’s settings', () => {
+  const steps = [s('a'), { ...s('b', ['a']), speed: 'priority', reasoningEffort: 'high', model: 'custom-model' }, s('c', ['b'])];
+  const original = structuredClone(steps);
+  const moved = reorderSteps(steps, 'c', 0);
+  assert.deepEqual(moved.map(s => [s.id, s.upstream]), [['c', []], ['a', ['c']], ['b', ['a']]]);
+  assert.equal(isChain(moved), true);
+  assert.equal(validate({ name: 'chain', steps: moved }).length, 0);
+  assert.deepEqual(steps, original, 'the original definition is not mutated');
+  const b = moved.find(s => s.id === 'b');
+  assert.equal(b.prompt, original[1].prompt); assert.equal(b.model, 'custom-model');
+  assert.equal(b.speed, 'priority'); assert.equal(b.reasoningEffort, 'high');
+  assert.deepEqual(reorderSteps(steps, 'a', 2).map(s => s.id), ['b', 'c', 'a']);
+});
+
+test('branch reordering preserves joins and rejects moves across dependencies', () => {
+  const steps = [s('root'), s('left', ['root']), s('right', ['root']), s('join', ['left', 'right'])];
+  assert.equal(isChain(steps), false);
+  const moved = reorderSteps(steps, 'right', 1);
+  assert.deepEqual(moved.map(s => s.id), ['root', 'right', 'left', 'join']);
+  for (const step of steps) assert.deepEqual(moved.find(s => s.id === step.id).upstream, step.upstream);
+  assert.throws(() => reorderSteps(steps, 'join', 2), /must stay after/);
+  assert.throws(() => reorderSteps(steps, 'root', 1), /must stay after/);
+  assert.equal(validate({ name: 'branches', steps: moved }).length, 0);
+});
+
+test('independent step order determines priority without introducing connections', () => {
+  const moved = reorderSteps([s('a'), s('b'), s('c')], 'c', 0);
+  assert.deepEqual(moved.map(s => s.id), ['c', 'a', 'b']);
+  assert.ok(moved.every(s => !s.upstream.length));
+  assert.equal(ready({ steps: moved }).id, 'c');
+});
+
+test('display order matches sequential scheduling when a child is prioritized before another root', () => {
+  const steps = [s('a'), s('child', ['a']), s('independent')];
+  const displayed = ordered(steps).map(s => s.id), actual = [];
+  for (let next = ready({ steps }); next; next = ready({ steps })) { actual.push(next.id); next.status = 'complete'; }
+  assert.deepEqual(displayed, ['a', 'child', 'independent']); assert.deepEqual(displayed, actual);
+});
+
+test('reordering handles boundaries and refuses broken graphs', () => {
+  const steps = [s('a'), s('b', ['a'])];
+  assert.throws(() => reorderSteps(steps, 'a', -1), /already first/);
+  assert.throws(() => reorderSteps(steps, 'b', 2), /already last/);
+  assert.throws(() => reorderSteps(steps, 'unknown', 0), /Select a step/);
+  assert.throws(() => reorderSteps([s('a', ['b']), s('b', ['a'])], 'a', 1), /Fix the workflow/);
+  assert.deepEqual(reorderSteps(steps, 'a', 0), steps);
+});
