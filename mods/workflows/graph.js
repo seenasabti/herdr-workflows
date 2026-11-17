@@ -42,6 +42,23 @@ export function reorderSteps(steps, id, position) {
   }
   return result;
 }
+// Restore on a copy first: connections edited since removal may now conflict
+// with the removed step's old edges. A failed Undo must leave both snapshots intact.
+export function restoreRemovedStep(steps, removed) {
+  if (steps.some(s => s.id === removed.step.id)) throw new Error("Cannot restore this step because its ID is already in use. Your current workflow was kept.");
+  const result = copy(steps), restored = copy(removed.step);
+  const ids = new Set(result.map(s => s.id));
+  restored.upstream = restored.upstream.filter(id => ids.has(id));
+  result.splice(Math.min(removed.index, result.length), 0, restored);
+  for (const s of result) {
+    const original = removed.links.find(link => link.id === s.id)?.upstream ?? [];
+    const index = original.indexOf(restored.id);
+    if (index >= 0 && !s.upstream.includes(restored.id)) s.upstream.splice(Math.min(index, s.upstream.length), 0, restored.id);
+  }
+  const broken = validate({ name: "Workflow", steps: result }).find(e => e.startsWith("Cycle") || e.includes("missing step") || e.includes("Duplicate step IDs"));
+  if (broken) throw new Error("Cannot restore this step because its old connections conflict with your current workflow. Your edits were kept. Adjust the connections, then Undo again.");
+  return result;
+}
 export function validate(w, agents) {
   const errors = [], ids = new Set(w.steps.map(s => s.id));
   if (!w.name.trim()) errors.push("Give this workflow a name.");

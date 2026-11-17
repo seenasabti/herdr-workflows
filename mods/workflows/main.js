@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, v_resizable, resizable_panel, Button, Popover, ScrollHandle, Input, InputState, Textarea, TextareaState } from "gpui-base";
 import { theme, shared, setShared, spaces, run, checking, nextCommand, readTextFile, appHome, focused, props } from "herdr";
-import { copy, uid, step, workflow, validate, ordered, isChain, reorderSteps, activeStates } from "./graph.js";
+import { copy, uid, step, workflow, validate, ordered, isChain, reorderSteps, restoreRemovedStep, activeStates } from "./graph.js";
 import { executionOptions, normalizeSpeed, tuningSummary } from "./execution.js";
 import { Runner, RUNS, CAPS, LIBRARY, DRAFT, discover } from "./runner.js";
 import { titles, icon, tint, colorFor, statusIcon, badge, button, label, hint, section, runStatus } from "./ui.js";
@@ -226,12 +226,12 @@ export default class Workflows extends View {
     this.select(this.w.steps[Math.min(index, this.w.steps.length - 1)]?.id); this.draft();
   }
   undoRemove() {
-    if (!this.removed) return;
-    const { step: restored, index, links } = this.removed;
-    restored.upstream = restored.upstream.filter(id => this.w.steps.some(s => s.id === id));
-    this.w.steps.splice(index, 0, restored);
-    for (const s of this.w.steps) if (links.find(x => x.id === s.id)?.upstream.includes(restored.id) && !s.upstream.includes(restored.id)) s.upstream.push(restored.id);
-    this.removed = null; this.select(restored.id); this.draft();
+    if (!this.removed || this.runner.deletion(this.w.id)) return;
+    try {
+      const restored = this.removed.step.id;
+      this.w.steps = restoreRemovedStep(this.w.steps, this.removed);
+      this.removed = null; this.select(restored); this.draft();
+    } catch (e) { this.error = String(e.message ?? e); }
   }
   duplicate() {
     const w = copy(this.w); w.id = uid(); w.name += " copy";
