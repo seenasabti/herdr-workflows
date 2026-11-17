@@ -18,6 +18,13 @@ export const terminals = () => structuredClone(terminalSnapshot);
 export const machines = () => structuredClone(machineSnapshot);
 export const knownAgents = async () => [];
 export const readTextFile = async path => files.get(path) ?? null;
+let fileWriter = null;
+export const setFileWriter = writer => { fileWriter = writer; };
+export const writeTextFile = async (path, text, expected) => {
+  if (fileWriter) return fileWriter(path, text, expected);
+  if ((files.get(path) ?? null) !== expected) throw new Error('File changed');
+  files.set(path, text); return null;
+};
 export const home = () => '/test';
 export const appHome = () => '/app/herdr';
 export const layout = () => structuredClone(layoutSnapshot);

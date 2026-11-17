@@ -1,1 +1,1 @@
-{"name":"herdr-workflows","private":true,"type":"module","scripts":{"test":"node --test tests/*.test.js"}}
+{"name":"herdr-workflows","private":true,"type":"module","scripts":{"test":"node --test tests/*.test.js && python3 -m unittest discover -s tests -p '*_test.py'"}}

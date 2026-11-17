@@ -843,5 +843,41 @@
     "command_smoke": "herdr-workflows.editor accepted by the installed runtime.",
     "runtime_errors": [],
     "historical_evidence": "Earlier entries retain names and paths that existed when those checks were performed."
+  },
+  "workflow_creation_skill_1_12_0": {
+    "date": "2026-11-16",
+    "feature": "Agent-authored workflow creation through a versioned JSON request, native mod command and correlated delivery receipt.",
+    "command": "herdr-workflows.create:<request-id>:<delivery-id>",
+    "storage": "data/herdr-workflows/requests/<request-id>.json plus acceptance ledger and per-delivery replies.",
+    "skill": "skills/herdr-workflows",
+    "installed_skill": "~/.codex/skills/herdr-workflows",
+    "behavior": [
+      "Validates bounded definitions and dependencies before saving to Library.",
+      "Preserves current draft and run history; creation never launches workflow steps.",
+      "Repeated delivery creates one definition and preserves later edits.",
+      "Fresh delivery replies prevent stale acknowledgements; deleted workflows remain deleted.",
+      "Conflicting IDs, runtime fields, malformed graphs and unsupported envelope versions fail with stable errors."
+    ],
+    "checks": {
+      "javascript_tests_passed": 135,
+      "python_helper_tests_passed": 8,
+      "javascript_syntax": "passed",
+      "skill_frontmatter_validator": "passed for source and installed skill",
+      "native_mod_checks": "source and installed passed",
+      "runtime_errors": []
+    },
+    "independent_skill_forward_test": {
+      "request": "Create a workflow for Markdown export in a small notes application using the configured Codex default model.",
+      "result": "Generated implement -> review, exercised helper dry-run, and parent verified the exact artifact against the mod validator.",
+      "side_effects": "Isolated files only; no implementation or live app contact by the evaluator."
+    },
+    "live_end_to_end": [
+      "Helper -> command -> Library -> matching receipt passed.",
+      "Retry produced one saved definition.",
+      "A cyclic definition was rejected through the real reply path.",
+      "Retry after fixture deletion returned available=false and did not recreate it.",
+      "Temporary workflow/request fixtures removed; original draft, Library and run history hashes preserved."
+    ],
+    "privacy": "Creation request/receipt files contain prompts and are retained locally as creation history, separately from run notes."
   }
 }

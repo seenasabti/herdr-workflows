@@ -1,0 +1,113 @@
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("workflow_helper", Path(__file__).resolve().parents[1] / "skills/herdr-workflows/scripts/create_workflow.py")
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+
+
+class SkillHelperTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        self.workflow = {"name": "Export", "steps": [{"id": "a", "name": "Build", "agent": "codex", "prompt": "Implement export.", "upstream": []}]}
+
+    def receipt(self, envelope, delivery):
+        return {"schemaVersion": 1, "requestId": envelope["requestId"], "deliveryId": delivery, "status": "created", "workflowId": "wf-" + envelope["requestId"], "name": "Export", "stepCount": 1, "available": True, "_request": envelope}
+
+    def test_atomic_publication_is_idempotent_and_never_overwrites_other_input(self):
+        envelope = helper.request_envelope(self.workflow, "one")
+        path = self.home / "requests/one.json"
+        helper.write_request(path, envelope)
+        helper.write_request(path, envelope)
+        changed = dict(envelope, workflow={**self.workflow, "name": "Different"})
+        with self.assertRaisesRegex(ValueError, "different input"):
+            helper.write_request(path, changed)
+        self.assertEqual(json.loads(path.read_text()), envelope)
+        self.assertEqual(list(path.parent.glob(".request-*")), [])
+
+    def test_submission_uses_correlated_receipt_and_never_sends_prompt_or_run_commands(self):
+        calls = []
+        def app(arguments, home):
+            calls.append(arguments)
+            if arguments == ["status"]:
+                return {"layout": "herdr-workflows"}
+            if arguments[1].startswith("herdr-workflows.create:"):
+                _, request_id, delivery = arguments[1].split(":")
+                root = home / "data/herdr-workflows/requests"
+                envelope = json.loads((root / f"{request_id}.json").read_text())
+                (root / f"{request_id}.{delivery}.reply.json").write_text(json.dumps(self.receipt(envelope, delivery)))
+            return {"ok": True}
+        with patch.object(helper, "app_call", side_effect=app):
+            result = helper.submit(self.workflow, "one", self.home)
+            retry = helper.submit(self.workflow, "one", self.home)
+        self.assertEqual(result["workflowId"], retry["workflowId"])
+        self.assertNotEqual(result["deliveryId"], retry["deliveryId"])
+        self.assertNotIn("_request", result)
+        self.assertFalse(any("Implement export" in str(call) or "run-saved" in str(call) for call in calls))
+
+    def test_other_layout_is_left_alone_and_request_is_retained(self):
+        with patch.object(helper, "app_call", return_value={"layout": "main"}) as call:
+            with self.assertRaisesRegex(RuntimeError, "same request ID"):
+                helper.submit(self.workflow, "one", self.home)
+        self.assertEqual(call.call_count, 1)
+        self.assertTrue((self.home / "data/herdr-workflows/requests/one.json").exists())
+
+    def test_wrong_delivery_or_request_cannot_be_mistaken_for_success(self):
+        envelope = helper.request_envelope(self.workflow, "one")
+        path = self.home / "receipt.json"
+        receipt = self.receipt(envelope, "old")
+        path.write_text(json.dumps(receipt))
+        with self.assertRaises(ValueError):
+            helper.read_receipt(path, envelope, "new")
+        receipt["deliveryId"] = "new"
+        receipt["_request"]["workflow"]["name"] = "Changed"
+        path.write_text(json.dumps(receipt))
+        expected = helper.request_envelope({**self.workflow, "name": "Export"}, "one")
+        with self.assertRaises(ValueError):
+            helper.read_receipt(path, expected, "new")
+
+    def test_validation_errors_and_deleted_workflows_are_reported_truthfully(self):
+        envelope = helper.request_envelope(self.workflow, "one")
+        path = self.home / "receipt.json"
+        path.write_text(json.dumps({"schemaVersion": 1, "requestId": "one", "deliveryId": "fresh", "status": "error", "error": {"code": "INVALID_WORKFLOW", "message": "Cycle"}}))
+        with self.assertRaisesRegex(ValueError, "INVALID_WORKFLOW: Cycle"):
+            helper.read_receipt(path, envelope, "fresh")
+        receipt = self.receipt(envelope, "fresh"); receipt["available"] = False
+        path.write_text(json.dumps(receipt))
+        self.assertFalse(helper.read_receipt(path, envelope, "fresh")["available"])
+
+    def test_unsafe_ids_and_oversized_input_are_rejected_before_writing(self):
+        for request_id in ["../escape", "x:y", "", "A", "a" * 49]:
+            with self.assertRaises(ValueError):
+                helper.request_envelope(self.workflow, request_id)
+        with self.assertRaises(ValueError):
+            helper.request_envelope({**self.workflow, "run": True}, "one")
+        with self.assertRaises(ValueError):
+            helper.request_envelope({**self.workflow, "steps": [{"prompt": "😀" * 100000}]}, "one")
+
+    def test_json_boolean_cannot_impersonate_an_existing_numeric_setting(self):
+        envelope = helper.request_envelope(self.workflow, "one")
+        envelope["workflow"]["steps"][0]["timeout"] = 1
+        path = self.home / "requests/one.json"
+        helper.write_request(path, envelope)
+        changed = json.loads(json.dumps(envelope)); changed["workflow"]["steps"][0]["timeout"] = True
+        with self.assertRaisesRegex(ValueError, "different input"):
+            helper.write_request(path, changed)
+        numeric = json.loads(json.dumps(envelope)); numeric["workflow"]["steps"][0]["timeout"] = 1.0
+        helper.write_request(path, numeric)
+
+    def test_timeout_keeps_the_same_identity_for_explicit_retry(self):
+        with patch.object(helper, "app_call", return_value={"layout": "herdr-workflows"}), patch.object(helper.time, "monotonic", side_effect=[0, 10]):
+            with self.assertRaisesRegex(TimeoutError, "same --request-id"):
+                helper.submit(self.workflow, "one", self.home, timeout=1)
+        self.assertTrue((self.home / "data/herdr-workflows/requests/one.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,6 +11,7 @@ import { AutoDismissNotices } from "./notices.js";
 import { GraphHost, GraphState, MAXIMIZED } from "./hosting.js";
 import { normalizeWorkflowImport } from "./import.js";
 import { migrateLegacyState } from "./migration.js";
+import { consumeCreationRequest } from "./creation.js";
 
 const PRESENTATION = "herdr-workflows.presentation.v1";
 const SECTION_HEIGHT = "herdr-workflows.section-height.v1";
@@ -109,6 +110,13 @@ export default class Workflows extends View {
             this.runner.start(w, this.agents); this.runner.tick(cx); this.error = null;
           }
           else if (command === "save") this.save();
+          else if (command.startsWith("create:")) {
+            const [id, delivery, extra] = command.slice(7).split(":");
+            if (extra !== undefined) throw new Error("Invalid workflow creation command.");
+            const receipt = await consumeCreationRequest(id, delivery);
+            if (receipt.status === "error") throw new Error(receipt.error.message);
+            this.library = true; this.menu = null; this.error = null;
+          }
           else if (command.startsWith("delete-saved:")) this.deleteWorkflow(command.slice(13), cx);
           else if (command.startsWith("delete:")) this.deleteWorkflow(command.slice(7), cx);
           else if (command.startsWith("delete-activity:")) {

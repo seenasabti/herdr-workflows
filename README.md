@@ -48,9 +48,19 @@ Cancel and Retry verify that the previous agent and its child agents have stoppe
 
 Reports live in Herdr’s application data, outside your project. Deleting a workflow also removes its agents, Activity entries and generated notes.
 
+## Create workflows with an agent
+
+The included `herdr-workflows` skill turns a feature description into a saved workflow. Install it by copying `skills/herdr-workflows/` into `~/.codex/skills/` (or `$CODEX_HOME/skills/`). It uses Python 3.9+ and the local `herdr-app` CLI. Keep the `herdr-workflows` layout selected.
+
+For example: **“Use $herdr-workflows to create a workflow for adding Markdown export, including empty-note handling and tests.”** The agent inspects the relevant project, writes the steps and dependencies, then submits them through the skill's helper. The saved definition appears in **Library**, ready to inspect and run. Creation preserves your current draft and does not launch agents.
+
+Other agents can use the same [JSON input contract](skills/herdr-workflows/references/workflow-input.md). A unique request file and `herdr-workflows.create:<request-id>:<delivery-id>` command produce a correlated receipt. This avoids a shared import-file race and makes retries safe. Acceptance receipts prevent retries from overwriting edits or recreating deleted workflows. Input is bounded and validated by the mod; unknown execution fields and automatic-run options are rejected.
+
+Request and receipt files contain the submitted definition and stay under `data/herdr-workflows/requests/` in the Herdr app home. They are separate from run notes and are retained as local creation history. Keep pending files until their outcome is known; deleting them removes that creation history and retry acknowledgement. The helper's `--dry-run` checks the envelope without contacting Herdr; full step and graph validation happens in the mod.
+
 ## Development
 
-No npm dependencies. Run the tests with Node.js 22 or newer:
+No npm dependencies. Run the JavaScript and helper tests with Node.js 22 or newer and Python 3.9 or newer:
 
 ```sh
 npm test
