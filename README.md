@@ -36,6 +36,8 @@ Each running agent gets a distinct, persistent Catppuccin pastel color, matched 
 
 Drag the divider between the workflow map and step settings to adjust their heights. The split is remembered in both Graph and List views.
 
+Use the **pop-out icon beside WORKFLOW** to float just the graph/list inside Herdr. Step settings and run controls stay in the sidebar. Selecting a floating node opens its settings there; **Dock back** returns the map above them.
+
 Steps run one at a time after their prerequisites finish. Closing the panel keeps runs going; Herdr must remain open for scheduling. Timeouts save a progress report, allow a short handoff, stop the agent and halt the workflow. Retrying includes that report.
 
 Reports live in Herdr’s application data, outside your project. Deleting a workflow also removes its agents, Activity entries and generated notes.

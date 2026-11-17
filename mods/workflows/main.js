@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, v_resizable, resizable_panel, Button, Popover, ScrollHandle, Input, InputState, Textarea, TextareaState } from "gpui-base";
-import { theme, shared, setShared, spaces, run, checking, nextCommand, readTextFile, appHome, focused } from "herdr";
+import { theme, shared, setShared, spaces, run, checking, nextCommand, readTextFile, appHome, focused, props } from "herdr";
 import { copy, uid, step, workflow, validate, ordered, isChain, reorderSteps, activeStates } from "./graph.js";
 import { executionOptions, normalizeSpeed, tuningSummary } from "./execution.js";
 import { Runner, RUNS, CAPS, LIBRARY, DRAFT, discover } from "./runner.js";
@@ -8,12 +8,15 @@ import { titles, icon, tint, colorFor, statusIcon, badge, button, label, hint, s
 import { nodeView, zoomGraph } from "./node-view.js";
 import { CONTEXT_OPTIONS, contextMode } from "./context.js";
 import { AutoDismissNotices } from "./notices.js";
+import { GraphHost, GraphState } from "./hosting.js";
 
 const PRESENTATION = "workflows.presentation.v1";
 const SECTION_HEIGHT = "workflows.section-height.v1";
+const GRAPH_COMMANDS = ["graph-view", "list-view", "graph-fit", "graph-zoom-in", "graph-zoom-out", "add-step", "independent-step", "move-up", "move-down", "undo"];
 
 export default class Workflows extends View {
   init(_props, cx) {
+    this.host = new GraphHost(props()); this.graphState = new GraphState();
     this.runner = new Runner(); this.agents = []; this.mode = "edit";
     this.notices = new AutoDismissNotices();
     this.width = 420; this.height = 800; this.focusedField = null; this.expanded = {}; this.expandedReports = {};
@@ -42,14 +45,20 @@ export default class Workflows extends View {
     }
     this.saved = JSON.stringify((shared(LIBRARY) ?? []).find(w => w.id === this.w.id)) === JSON.stringify(this.w);
     this.populate();
+    if (this.graphState.sync(this)) this.populate();
     if (checking()) return;
-    this.refresh(cx);
-    cx.timer.every(2000, cx => this.runner.tick(cx));
+    if (!this.host.floating) this.refresh(cx);
+    cx.timer.every(2000, cx => { this.host.heartbeat(); if (!this.host.floating) this.runner.tick(cx); });
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
         try {
+          const graphCommand = GRAPH_COMMANDS.includes(command) || command.startsWith("select:");
+          if (this.host.floating && !graphCommand && !["pop-out", "dock-back", "close-graph", "focus"].includes(command)) continue;
+          if (this.host.detached() && graphCommand) continue;
           if (command === "focus") this.handle.focus();
+          else if (command === "pop-out") this.popGraph();
+          else if (command === "dock-back" || command === "close-graph") this.dockGraph();
           else if (command === "refresh") this.refresh(cx);
           else if (command === "runs") { this.mode = "runs"; this.menu = null; this.library = false; }
           else if (command === "editor") { this.mode = "edit"; this.menu = null; this.library = false; }
@@ -121,7 +130,10 @@ export default class Workflows extends View {
       }
     });
   }
-  draft(keepReorderUndo = false) { if (this.runner.deletion(this.w.id)) return; if (!keepReorderUndo) this.reorderUndo = null; setShared(DRAFT, copy(this.w)); this.saved = false; this.error = null; }
+  draft(keepReorderUndo = false) { if (this.runner.deletion(this.w.id)) return; if (!keepReorderUndo) this.reorderUndo = null; setShared(DRAFT, copy(this.w)); this.graphState.publish(this); this.saved = false; this.error = null; }
+  popGraph() { if (this.host.floating || this.host.detached()) return; this.graphState.publish(this); this.graphState.publishCamera(this); setShared(DRAFT, copy(this.w)); this.host.popOut(this.width); }
+  dockGraph() { if (this.host.floating) this.graphState.publishCamera(this); this.host.dockBack(); }
+  close() { if (this.host.floating) { this.graphState.publishCamera(this); this.host.release(); } }
   populate() {
     this.loading = true;
     const s = this.w.steps.find(s => s.id === this.selected);
@@ -134,12 +146,14 @@ export default class Workflows extends View {
     this.revealNode = id;
     this.graphScroll.scroll_to_item(Math.max(0, ordered(this.w.steps).findIndex(s => s.id === id)));
     this.detailsScroll.scroll_to_item(0);
+    this.graphState.publish(this);
   }
   load(w) {
     this.w = copy(w); this.selected = w.steps[0]?.id; this.menu = null; this.error = null; this.removed = null; this.reorderUndo = null; this.tuningNote = null;
     this.camera = null; this.panning = null; this.revealNode = null;
     this.saved = JSON.stringify((shared(LIBRARY) ?? []).find(x => x.id === w.id)) === JSON.stringify(w);
     this.populate(); this.graphScroll.scroll_to_item(0); this.detailsScroll.scroll_to_item(0); setShared(DRAFT, this.w);
+    this.graphState.publish(this);
   }
   save() {
     if (this.runner.deletion(this.w.id)) { this.error = "This workflow is being deleted. Use Retry delete if agent cleanup needs attention."; return; }
@@ -344,10 +358,13 @@ export default class Workflows extends View {
       .text_color(this.presentation === id ? t.foreground : t.muted).selected(this.presentation === id);
     return v_flex().size_full().min_h(0).min_w(0).overflow_hidden().bg(t.canvas)
       .child(h_flex().flex_none().px(14).pt(11).pb(7).gap(7).items_center()
-        .child(div().flex_1().text_size(10.5).font_semibold().text_color(t.muted).child("WORKFLOW"))
+        .when(this.host.floating, el => el.cursor_grab().tooltip("Drag this header to move the workflow view"))
+        .child(div().flex_1().min_w(0).truncate().text_size(this.host.floating ? 12 : 10.5).font_semibold().text_color(t.muted).child(this.host.floating ? this.w.name || "Workflow" : "WORKFLOW"))
         .child(div().px(6).py(2).rounded(5).text_size(10).text_color(t.muted).bg(t.raised).child(`${steps.length} ${steps.length === 1 ? "step" : "steps"}`))
         .child(button("move-up", "", () => this.moveSelected(-1), { glyph: "arrow-up", small: true, kind: "ghost", disabled: Boolean(upError), hint: upError || `Move ${steps[selectedIndex]?.name || "selected step"} up` }).h(24))
-        .child(button("move-down", "", () => this.moveSelected(1), { glyph: "arrow-down", small: true, kind: "ghost", disabled: Boolean(downError), hint: downError || `Move ${steps[selectedIndex]?.name || "selected step"} down` }).h(24)))
+        .child(button("move-down", "", () => this.moveSelected(1), { glyph: "arrow-down", small: true, kind: "ghost", disabled: Boolean(downError), hint: downError || `Move ${steps[selectedIndex]?.name || "selected step"} down` }).h(24))
+        .when(this.host.floating && Boolean(this.reorderUndo || this.removed), el => el.child(button("graph-undo", "", () => { if (this.reorderUndo) this.undoReorder(); else this.undoRemove(); }, { glyph: "undo", small: true, kind: "ghost", hint: "Undo step edit" }).h(24)))
+        .child(button("graph-hosting", this.host.floating ? "Dock back" : "", () => this.host.floating ? this.dockGraph() : this.popGraph(), { glyph: this.host.floating ? "dock" : "pop-out", small: true, kind: "ghost", hint: this.host.floating ? "Dock the workflow view back above step settings" : "Pop out just the workflow graph or list" }).h(24)))
       .child(h_flex().flex_none().px(12).pb(8).gap(5).items_center()
         .child(h_flex().p(2).gap(2).rounded(8).bg(t.canvas).child(toggle("graph", "Graph", "graph")).child(toggle("list", "List", "list")))
         .child(div().flex_1())
@@ -359,7 +376,7 @@ export default class Workflows extends View {
       .when(!graph && steps.length > 1, el => el.child(div().flex_none().px(14).pb(7).text_size(10).text_color(t.dim)
         .child(isChain(steps) ? "Arrow buttons reorder steps and update this chain." : "Arrow buttons reorder steps. Upstream steps stay first.")))
       .child(graph ? div().flex_1().min_h(0).mx(12).mb(6).child(canvas) : canvas)
-      .when(graph, el => el.child(div().flex_none().px(14).pb(7).text_size(10).text_color(t.dim).child("Drag canvas to pan · Drag divider below to resize")))
+      .when(graph, el => el.child(div().flex_none().px(14).pb(7).text_size(10).text_color(t.dim).child(this.host.floating ? "Select a node to edit in the sidebar · Drag canvas to pan" : "Drag canvas to pan · Drag divider below to resize")))
       .child(h_flex().flex_none().px(12).pb(10).pt(2).gap(6)
         .child(button("add-step", "Add step", () => this.addStep(), { glyph: "plus", small: true, hint: "Add a step after the selected step" }).flex_1())
         .child(button("independent", "Independent", () => this.addStep(true), { glyph: "branch", small: true, kind: "ghost", hint: "Add a separate starting step with no dependencies" }).flex_1()));
@@ -578,6 +595,12 @@ export default class Workflows extends View {
         .child(icon("folder", 11)).child(div().min_w(0).truncate().text_size(10.5).child(active ? `Runs in ${active.name}` : "Choose a space to run")));
   }
   builder(serious, all, latest, cx) {
+    if (this.host.detached()) return v_flex().flex_1().min_h(0).min_w(0)
+      .child(h_flex().px(14).py(10).gap(8).items_center().flex_none().border_b_1().border_color(theme().border)
+        .child(icon("pop-out", 13).text_color(theme().muted))
+        .child(div().flex_1().min_w(0).text_size(11).text_color(theme().muted).child("Workflow view is popped out"))
+        .child(button("dock-graph", "Dock back", () => this.dockGraph(), { small: true, glyph: "dock", kind: "ghost" })))
+      .child(this.details(serious, all, cx));
     const available = this.sectionsHeight ?? Math.max(200, this.height - 300);
     return v_flex().id("wf-builder").flex_1().min_h(0).min_w(0)
       .on_size_change((size, cx) => {
@@ -604,6 +627,20 @@ export default class Workflows extends View {
     return v_flex().id("wf-details").flex_1().min_h(0).min_w(0).when(fill, el => el.size_full()).overflow_y_scrollbar().track_scroll(this.detailsScroll).p(14).gap(12).children(children);
   }
   render(cx) {
+    if (this.graphState.sync(this)) {
+      this.populate(); this.detailsScroll.scroll_to_item(0);
+      this.saved = JSON.stringify((shared(LIBRARY) ?? []).find(w => w.id === this.w.id)) === JSON.stringify(this.w);
+    }
+    this.presentation = shared(PRESENTATION) === "list" ? "list" : "graph";
+    if (this.host.floating) {
+      this.agents = (shared(CAPS) ?? {})[spaces().find(s => s.active)?.machine ?? ""] ?? [];
+      this.graphState.publishCamera(this);
+      const latest = (shared(RUNS) ?? []).find(r => r.workflow === this.w.id && r.space === spaces().find(s => s.active)?.id);
+      return v_flex().id("wf-floating-graph").size_full().min_w(0).min_h(0).rounded(10).border_1().border_color(theme().border).bg(theme().canvas).text_color(theme().foreground).track_focus(this.handle)
+        .on_size_change((size, cx) => { if (Math.abs(this.width - size.width) >= 1 || Math.abs(this.height - size.height) >= 1) { this.width = size.width; this.height = size.height; cx.notify(); } })
+        .on_mouse_down("left", (e, cx) => { if ((e.local_position?.y ?? 44) >= 44) cx.stop_propagation(); })
+        .child(this.graph(latest));
+    }
     if (this.runner.deletion(this.w.id)?.state === "complete") {
       this.lastDeleted = this.w.id; this.load(workflow(this.agents[0]?.key));
     }

@@ -35,6 +35,7 @@ export function button(id, text, action, options = {}) {
     .hover(el => el.bg(primary ? tint(t.accent, t.foreground, 0.13) : danger ? tint(t.chrome, t.blocked, 0.12) : t.hover))
     .focus(el => el.border_color(t.accent)).accessibility_label(hint || text || id)
     .when(Boolean(hint), el => el.tooltip(hint))
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { if (!disabled) { action(cx); cx.notify(); } })
     .when(Boolean(glyph), el => el.child(icon(glyph, small ? 13 : 14)))
     .when(Boolean(text), el => el.child(div().min_w(0).truncate().child(text)));

@@ -630,5 +630,36 @@
     "not_live_verified": [
       "physical divider drag and saved-height restore: UI automation accessibility permission unavailable"
     ]
+  },
+  "graph_popout_1_9_0": {
+    "native_checks": "source and installed passed",
+    "automated_tests": {
+      "passed": 79,
+      "failed": 0
+    },
+    "floating_content": "WORKFLOW graph/list only",
+    "sidebar_retains": [
+      "workflow name and Save",
+      "step settings",
+      "Run workflow controls"
+    ],
+    "selected_floating_node_updates_sidebar_settings": true,
+    "graph_and_list_inspected": true,
+    "reorder_applied_once": true,
+    "undo_restored_exact_draft": true,
+    "dock_restores_map": true,
+    "native_close_restores_map": true,
+    "draft_preserved": true,
+    "library_preserved": true,
+    "run_state_preserved": true,
+    "agent_runner_changed": false,
+    "screenshots": [
+      "/tmp/workflows-graph-only-floating.png",
+      "/tmp/workflows-graph-only-list.png",
+      "/tmp/workflows-graph-only-docked.png"
+    ],
+    "not_live_verified": [
+      "automated pointer dragging of floating header"
+    ]
   }
 }
