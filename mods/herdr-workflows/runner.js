@@ -11,11 +11,17 @@ export const CAPS = "herdr-workflows.agents.v1";
 export const LIBRARY = "herdr-workflows.library.v1", DRAFT = "herdr-workflows.draft.v1", DELETIONS = "herdr-workflows.deletions.v1";
 const message = e => String(e?.message ?? e);
 const absent = e => /not_found|not found|no such terminal/i.test(message(e));
+const parseJson = text => { try { return JSON.parse(text); } catch { return null; } };
+const rejectedWithoutTyping = error => error?.kind === "status_mismatch" && typeof error.hint === "string" && /^nothing was typed[.!]?$/i.test(error.hint.trim());
+const STARTUP_DELIVERY_LIMIT = 60000, MAX_DELIVERY_ATTEMPTS = 4;
 async function json(command, args, timeout = 35000, options = {}) {
   const r = await exec(command, args, { ...options, timeout });
-  let value;
-  try { value = JSON.parse(r.stdout); } catch { throw new Error(r.stderr || r.stdout || `${command} returned no result`); }
-  if (r.code !== 0 || value?.error) throw new Error(value?.error?.message ?? value?.error ?? r.stderr ?? `${command} failed`);
+  const value = parseJson(r.stdout), diagnostic = parseJson(r.stderr), fault = value?.error ?? diagnostic?.error;
+  if (r.code !== 0 || fault) {
+    const text = typeof fault?.message === "string" ? fault.message : typeof fault === "string" ? fault : diagnostic ? `${command} failed` : r.stderr || `${command} failed`;
+    throw Object.assign(new Error(text), { kind: fault?.kind, hint: fault?.hint, exitCode: r.code });
+  }
+  if (value == null && r.stdout?.trim() !== "null") throw new Error(r.stderr || r.stdout || `${command} returned no result`);
   return value;
 }
 
@@ -171,28 +177,64 @@ export class Runner {
         // Label the exact attempt before submitting; assists inspection and duplicate diagnosis.
         await json("hc", ["label", tab.terminal, `herdr-workflows.workflow=${r.workflow}`, `herdr-workflows.run=${id}`, `herdr-workflows.step=${sid}`, `herdr-workflows.attempt=${s.attempt}`]);
         this.update(id, sid, { launchPending: false });
-        if (!this.get(id) || this.get(id).cancelled) { this.cancel(id, cx); return; }
-        this.update(id, sid, { detail: "Waiting for the fresh CLI’s first ready status…" });
-        const boot = await json("hc", ["wait", tab.terminal, "--timeout", "60"], 70000);
-        if (this.get(id)?.steps.find(s => s.id === sid)?.status === "timing_out" || this.get(id)?.steps.find(s => s.id === sid)?.status === "timeout") return;
-        if (this.overdue(this.get(id)?.steps.find(s => s.id === sid))) { this.beginTimeout(id, sid, cx); return; }
-        if (boot.status === "blocked") throw new Error("blocked: CLI needs input during startup");
-        if (!boot.ended || boot.reason !== "status" || !["idle", "done"].includes(boot.status)) throw new Error("CLI did not become ready within 60 seconds. Open its tab and resolve startup, then Retry.");
-        if (!this.get(id) || this.get(id).cancelled) { this.cancel(id, cx); return; }
-        this.update(id, sid, { status: "submitting", detail: "Waiting for CLI readiness and submitting this step’s prompt…" });
         const prompt = handoffInstruction(r, s, withUpstreamContext(r, s, retryPrompt(s)));
-        this.update(id, sid, { submittedPrompt: prompt });
-        const sent = await json("hc", ["send", "--if", "idle", "--wait", "--timeout", "20", "--", tab.terminal, prompt], 100000);
-        if (!this.get(id) || this.get(id).cancelled) { this.cancel(id, cx); return; }
-        if (["timing_out", "timeout"].includes(this.get(id)?.steps.find(s => s.id === sid)?.status)) return;
+        const deadline = Date.now() + STARTUP_DELIVERY_LIMIT;
+        const currentDelivery = () => {
+          const current = this.get(id), step = current?.steps.find(step => step.id === sid);
+          if (!current || current.owner !== this.owner || step?.attempt !== attempt || current.deleting || this.deletion(current.workflow)) return null;
+          if (current.cancelled) { this.cancel(id, cx); return null; }
+          if (!["launching", "submitting"].includes(step.status)) return null;
+          if (this.overdue(step)) { this.beginTimeout(id, sid, cx); return null; }
+          return step;
+        };
+        const deliveryTime = () => {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) throw new Error("CLI did not remain ready within 60 seconds. No prompt was delivered. Open its tab and resolve startup, then Retry.");
+          return remaining;
+        };
+        let sent;
+        for (let deliveryAttempt = 0; deliveryAttempt < MAX_DELIVERY_ATTEMPTS; deliveryAttempt++) {
+          if (!currentDelivery()) return;
+          const remaining = deliveryTime();
+          this.update(id, sid, { detail: deliveryAttempt ? "CLI startup changed status before delivery. Nothing was typed; waiting for readiness again…" : "Waiting for the fresh CLI’s first ready status…" });
+          const boot = await json("hc", ["wait", tab.terminal, "--timeout", String(Math.max(1, Math.floor(remaining / 1000)))], remaining + 1000);
+          if (!currentDelivery()) return;
+          deliveryTime();
+          if (boot.status === "blocked") throw Object.assign(new Error("CLI needs input during startup"), { kind: "blocked" });
+          if (!boot.ended || boot.reason !== "status" || !["idle", "done"].includes(boot.status)) throw new Error("CLI did not become ready within 60 seconds. Open its tab and resolve startup, then Retry.");
+          this.update(id, sid, { status: "submitting", submittedPrompt: prompt, detail: "Waiting for CLI readiness and submitting this step’s prompt…" });
+          try {
+            const sendTime = deliveryTime();
+            sent = await json("hc", ["send", "--if", "idle", "--wait", "--timeout", String(Math.max(1, Math.min(20, Math.floor(sendTime / 1000)))), "--", tab.terminal, prompt], sendTime);
+            break;
+          } catch (error) {
+            // Only Core's explicit zero-input rejection is safe to repeat. A
+            // timeout, lost reply or other failure may already have typed it.
+            if (!rejectedWithoutTyping(error)) throw error;
+            if (!currentDelivery()) return;
+            if (deliveryAttempt + 1 === MAX_DELIVERY_ATTEMPTS) throw new Error("CLI kept changing status before delivery. No prompt was typed. Open its tab and resolve startup, then Retry.");
+            const pause = Math.min(150, deliveryTime());
+            await cx.sleep(pause);
+          }
+        }
+        if (!currentDelivery()) return;
+        if (!Number.isFinite(sent?.turn)) throw new Error("Core did not confirm prompt delivery. Inspect the tab before Retry; the prompt will not be sent twice.");
         this.update(id, sid, { submittedTurn: sent.turn, submitted: Date.now(), status: "running", detail: "Waiting for the submitted turn" });
         this.accept(id, sid, sent.wait, sent.turn, cx);
       } catch (e) {
-        if (spawnRequested && !this.get(id)?.steps.find(s => s.id === sid)?.terminal) this.update(id, sid, { launchUnresolved: true });
-        const text = message(e), blocked = /blocked/i.test(text);
-        if (this.get(id)?.cancelled) this.cancel(id, cx);
-        else if (!["timing_out", "timeout"].includes(this.get(id)?.steps.find(s => s.id === sid)?.status)) this.update(id, sid, { status: blocked ? "needs_input" : "failed", detail: blocked ? "CLI needs input before the prompt could be submitted. Open its tab, resolve it, then Retry in a fresh session." : `${text}\nOpen the tab to inspect; Retry starts a fresh session.` });
-      } finally { if (this.get(id)?.steps.find(s => s.id === sid)?.attempt === attempt) this.update(id, sid, { launchPending: false }); this.busy.delete(id); if (this.get(id)?.cancelled && !this.deletion(this.get(id).workflow)) this.cancel(id, cx); cx.notify(); }
+        const current = this.get(id), step = current?.steps.find(s => s.id === sid);
+        if (current?.owner !== this.owner || step?.attempt !== attempt || current.deleting || this.deletion(current.workflow)) return;
+        if (spawnRequested && !step.terminal) this.update(id, sid, { launchUnresolved: true });
+        const text = message(e), blocked = e.kind === "blocked" || /blocked/i.test(text);
+        if (current.cancelled) this.cancel(id, cx);
+        else if (!["timing_out", "timeout"].includes(step.status)) this.update(id, sid, { status: blocked ? "needs_input" : "failed", detail: blocked ? "CLI needs input before the prompt could be submitted. Open its tab, resolve it, then Retry in a fresh session." : `${text}\nOpen the tab to inspect; Retry starts a fresh session.` });
+      } finally {
+        const current = this.get(id), step = current?.steps.find(s => s.id === sid);
+        if (current?.owner === this.owner && step?.attempt === attempt) this.update(id, sid, { launchPending: false });
+        this.busy.delete(id);
+        if (current?.owner === this.owner && current.cancelled && !this.deletion(current.workflow)) this.cancel(id, cx);
+        cx.notify();
+      }
     });
   }
   accept(id, sid, wait, baseline, cx) {

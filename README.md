@@ -44,6 +44,8 @@ Use the **pop-out icon beside WORKFLOW** to expand just the graph/list into the 
 
 Steps run one at a time after their prerequisites finish. Closing the panel keeps runs going; Herdr must remain open for scheduling. Timeouts save a progress report, allow a short handoff, stop the agent and halt the workflow. Retrying includes that report.
 
+During startup, the runner rechecks readiness and retries a guarded send only when Core confirms nothing was typed. These retries stay in the same terminal and are bounded to four attempts within 60 seconds. If delivery cannot be confirmed, inspect the tab before retrying.
+
 Cancel and Retry verify that the previous agent and its child agents have stopped. A failed shutdown keeps the run halted and available to retry.
 
 Reports live in Herdr’s application data, outside your project. Deleting a workflow also removes its agents, Activity entries and generated notes.

@@ -879,5 +879,37 @@
       "Temporary workflow/request fixtures removed; original draft, Library and run history hashes preserved."
     ],
     "privacy": "Creation request/receipt files contain prompts and are retained locally as creation history, separately from run notes."
+  },
+  "startup_delivery_race_1_12_1": {
+    "date": "2026-11-16",
+    "reported_error": {
+      "kind": "status_mismatch",
+      "hint": "nothing was typed",
+      "scenario": "CLI became working after readiness was observed and before guarded prompt delivery."
+    },
+    "fix": [
+      "Preserve structured Core errors from stderr and stdout; display human-readable messages.",
+      "Only an explicit zero-input status mismatch permits retrying the same guarded send.",
+      "Re-wait readiness with four-attempt and shared 60-second bounds.",
+      "Honor cancellation, deletion, run ownership, attempt identity and the step runtime budget.",
+      "Keep ambiguous sends halted; never force input through blocked permission prompts."
+    ],
+    "automated_tests": {
+      "javascript_passed": 154,
+      "python_helper_passed": 8,
+      "new_delivery_regressions": 19
+    },
+    "real_core_smoke": {
+      "core_version": "0.1.21",
+      "program": "Temporary simulated OSC-status agent, no model calls.",
+      "baseline": "Reproduced exact status_mismatch/nothing-was-typed failure.",
+      "fixed": "One guarded rejection, readiness re-wait and same-terminal retry; each step received its prompt once; dependent launched once after completion.",
+      "cleanup": "All temporary terminals killed and removed.",
+      "protocol_reference": "https://herdr.dev/core/"
+    },
+    "native_checks": "Source and installed Workflows mod passed.",
+    "installed_version": "1.12.1",
+    "runtime_errors": [],
+    "existing_run": "Completed upstream step and failed/pending step state preserved. Retry remains an explicit user action."
   }
 }
