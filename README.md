@@ -30,6 +30,8 @@ herdr-app do layout.switch '{"name":"workflows-desktop"}'
 2. Select each step to configure its prompt and agent. Use **Wait for other steps** to set dependencies and upstream context.
 3. **Save**, then **Run workflow** in your selected space and worktree. Follow progress in **Activity**.
 
+Drag the divider between the workflow map and step settings to adjust their heights. The split is remembered in both Graph and List views.
+
 Steps run one at a time after their prerequisites finish. Closing the panel keeps runs going; Herdr must remain open for scheduling. Timeouts save a progress report, allow a short handoff, stop the agent and halt the workflow. Retrying includes that report.
 
 Reports live in Herdr’s application data, outside your project. Deleting a workflow also removes its agents, Activity entries and generated notes.

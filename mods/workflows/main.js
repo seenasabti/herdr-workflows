@@ -1,5 +1,5 @@
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex, Button, Popover, ScrollHandle, Input, InputState, Textarea, TextareaState } from "gpui-base";
+import { h_flex, v_flex, v_resizable, resizable_panel, Button, Popover, ScrollHandle, Input, InputState, Textarea, TextareaState } from "gpui-base";
 import { theme, shared, setShared, spaces, run, checking, nextCommand, readTextFile, appHome, focused } from "herdr";
 import { copy, uid, step, workflow, validate, ordered, isChain, reorderSteps, activeStates } from "./graph.js";
 import { executionOptions, normalizeSpeed, tuningSummary } from "./execution.js";
@@ -10,6 +10,7 @@ import { CONTEXT_OPTIONS, contextMode } from "./context.js";
 import { AutoDismissNotices } from "./notices.js";
 
 const PRESENTATION = "workflows.presentation.v1";
+const SECTION_HEIGHT = "workflows.section-height.v1";
 
 export default class Workflows extends View {
   init(_props, cx) {
@@ -17,6 +18,8 @@ export default class Workflows extends View {
     this.notices = new AutoDismissNotices();
     this.width = 420; this.height = 800; this.focusedField = null; this.expanded = {}; this.expandedReports = {};
     this.presentation = shared(PRESENTATION) === "list" ? "list" : "graph";
+    const sectionHeight = shared(SECTION_HEIGHT);
+    this.sectionHeight = Number.isFinite(sectionHeight) && sectionHeight > 0 ? sectionHeight : 350;
     this.graphScroll = ScrollHandle.new(); this.detailsScroll = ScrollHandle.new();
     this.pickerHandles = { agent: cx.focus_handle(), model: cx.focus_handle(), speed: cx.focus_handle(), reasoning: cx.focus_handle(), context: cx.focus_handle() };
     this.w = copy(shared(DRAFT) ?? shared(LIBRARY)?.[0] ?? workflow());
@@ -335,17 +338,17 @@ export default class Workflows extends View {
       catch (e) { return String(e.message ?? e); }
     };
     const upError = movement(-1), downError = movement(1);
-    const canvas = graph ? nodeView(this, latest, Math.max(this.height < 700 ? 150 : 200, Math.min(340, this.height * 0.32))) : this.linearView(latest);
+    const canvas = graph ? nodeView(this, latest, this.canvasHeight ?? 200) : this.linearView(latest);
     const toggle = (id, text, glyph) => button(`view-${id}`, text, () => this.setPresentation(id), { small: true, kind: "ghost", glyph: this.width >= 340 ? glyph : null, hint: id === "graph" ? "Graph view · connected nodes" : "List view · steps in run order" })
       .h(26).bg(this.presentation === id ? t.surface : t.canvas).border_color(this.presentation === id ? t.border : t.canvas)
       .text_color(this.presentation === id ? t.foreground : t.muted).selected(this.presentation === id);
-    return v_flex().flex_none().min_w(0).bg(t.canvas).border_b_1().border_color(t.border)
-      .child(h_flex().px(14).pt(11).pb(7).gap(7).items_center()
+    return v_flex().size_full().min_h(0).min_w(0).overflow_hidden().bg(t.canvas)
+      .child(h_flex().flex_none().px(14).pt(11).pb(7).gap(7).items_center()
         .child(div().flex_1().text_size(10.5).font_semibold().text_color(t.muted).child("WORKFLOW"))
         .child(div().px(6).py(2).rounded(5).text_size(10).text_color(t.muted).bg(t.raised).child(`${steps.length} ${steps.length === 1 ? "step" : "steps"}`))
         .child(button("move-up", "", () => this.moveSelected(-1), { glyph: "arrow-up", small: true, kind: "ghost", disabled: Boolean(upError), hint: upError || `Move ${steps[selectedIndex]?.name || "selected step"} up` }).h(24))
         .child(button("move-down", "", () => this.moveSelected(1), { glyph: "arrow-down", small: true, kind: "ghost", disabled: Boolean(downError), hint: downError || `Move ${steps[selectedIndex]?.name || "selected step"} down` }).h(24)))
-      .child(h_flex().px(12).pb(8).gap(5).items_center()
+      .child(h_flex().flex_none().px(12).pb(8).gap(5).items_center()
         .child(h_flex().p(2).gap(2).rounded(8).bg(t.canvas).child(toggle("graph", "Graph", "graph")).child(toggle("list", "List", "list")))
         .child(div().flex_1())
         .when(graph, el => el
@@ -353,19 +356,17 @@ export default class Workflows extends View {
           .child(div().w(29).text_center().text_size(10).text_color(t.muted).child(`${Math.round((this.graphFrame?.camera.scale ?? 1) * 100)}%`))
           .child(button("zoom-in", "", () => zoomGraph(this, 1.25), { small: true, kind: "ghost", glyph: "plus", hint: "Zoom in" }).w(26).h(26).px(0))
           .child(button("fit-graph", "Fit", () => { this.camera = null; this.panning = null; }, { small: true, kind: "ghost", hint: "Fit the entire workflow in view" }).h(26).px(6))))
-      .when(!graph && steps.length > 1, el => el.child(div().px(14).pb(7).text_size(10).text_color(t.dim)
+      .when(!graph && steps.length > 1, el => el.child(div().flex_none().px(14).pb(7).text_size(10).text_color(t.dim)
         .child(isChain(steps) ? "Arrow buttons reorder steps and update this chain." : "Arrow buttons reorder steps. Upstream steps stay first.")))
-      .child(graph ? div().mx(12).mb(6).child(canvas) : canvas)
-      .when(graph, el => el.child(div().px(14).pb(7).text_size(10).text_color(t.dim).child("Arrows show dependencies · Drag to pan")))
-      .child(h_flex().px(12).pb(10).pt(2).gap(6)
+      .child(graph ? div().flex_1().min_h(0).mx(12).mb(6).child(canvas) : canvas)
+      .when(graph, el => el.child(div().flex_none().px(14).pb(7).text_size(10).text_color(t.dim).child("Drag canvas to pan · Drag divider below to resize")))
+      .child(h_flex().flex_none().px(12).pb(10).pt(2).gap(6)
         .child(button("add-step", "Add step", () => this.addStep(), { glyph: "plus", small: true, hint: "Add a step after the selected step" }).flex_1())
         .child(button("independent", "Independent", () => this.addStep(true), { glyph: "branch", small: true, kind: "ghost", hint: "Add a separate starting step with no dependencies" }).flex_1()));
   }
   linearView(latest) {
     const t = theme(), steps = ordered(this.w.steps);
-    const wanted = steps.reduce((height, s) => height + 58 + (tuningSummary(s) ? 15 : 0) + (s.upstream.length ? 25 : 0), 12);
-    const height = Math.min(wanted, Math.max(this.height < 700 ? 90 : 130, Math.min(275, this.height * (this.height < 700 ? 0.18 : 0.28))));
-    return v_flex().id("wf-graph").h(height).min_w(0).overflow_y_scrollbar().track_scroll(this.graphScroll).px(12).pb(8)
+    return v_flex().id("wf-graph").flex_1().min_h(0).min_w(0).overflow_y_scrollbar().track_scroll(this.graphScroll).px(12).pb(8)
         .children(steps.map((s, i) => {
           const selected = s.id === this.selected, live = latest?.steps.find(x => x.id === s.id);
           const agent = this.agents.find(a => a.key === s.agent);
@@ -576,7 +577,22 @@ export default class Workflows extends View {
       .child(h_flex().gap(5).items_center().justify_center().text_color(t.dim).tooltip(folder || "Choose a Herdr space")
         .child(icon("folder", 11)).child(div().min_w(0).truncate().text_size(10.5).child(active ? `Runs in ${active.name}` : "Choose a space to run")));
   }
-  details(serious, all, cx) {
+  builder(serious, all, latest, cx) {
+    const available = this.sectionsHeight ?? Math.max(200, this.height - 300);
+    return v_flex().id("wf-builder").flex_1().min_h(0).min_w(0)
+      .on_size_change((size, cx) => {
+        if (Math.abs((this.sectionsHeight ?? 0) - size.height) >= 1) { this.sectionsHeight = size.height; cx.notify(); }
+      })
+      .child(v_resizable("wf-builder-sections").size_full().min_h(0)
+        .on_resize((sizes, cx) => {
+          if (Number.isFinite(sizes[0]) && sizes[0] > 0) {
+            this.sectionHeight = sizes[0]; setShared(SECTION_HEIGHT, sizes[0]); cx.notify();
+          }
+        })
+        .child(resizable_panel().size(this.sectionHeight).size_range(Math.min(210, available * 0.5)).child(this.graph(latest)))
+        .child(resizable_panel().size_range(Math.min(140, available * 0.35)).child(this.details(serious, all, cx, true))));
+  }
+  details(serious, all, cx, fill = false) {
     const children = [div().h(1).flex_none()];
     if (this.error) children.push(this.notice(this.error, () => { this.error = null; }, "Dismiss", true));
     if (this.agentError) children.push(this.notice("Could not load agents. Check the machine’s connection and try again.", cx => this.refresh(cx), "Retry", true));
@@ -585,7 +601,7 @@ export default class Workflows extends View {
     if (this.mode === "edit" && serious.length && !this.error) children.push(this.notice(serious.join("\n"), () => { this.connections = true; }, "Edit", true));
     children.push(this.mode === "edit" ? this.settings() : this.runs(), div().h(1).flex_none());
     this.detailsEnd = children.length - 1;
-    return v_flex().id("wf-details").flex_1().min_h(0).min_w(0).overflow_y_scrollbar().track_scroll(this.detailsScroll).p(14).gap(12).children(children);
+    return v_flex().id("wf-details").flex_1().min_h(0).min_w(0).when(fill, el => el.size_full()).overflow_y_scrollbar().track_scroll(this.detailsScroll).p(14).gap(12).children(children);
   }
   render(cx) {
     if (this.runner.deletion(this.w.id)?.state === "complete") {
@@ -625,9 +641,9 @@ export default class Workflows extends View {
           .child(button("save", this.saved ? "Saved" : "Save", () => this.save(), { glyph: this.saved ? "check" : "save", small: true, kind: "ghost", disabled: this.saved || Boolean(deletion), hint: this.saved ? "Saved to your library" : "Save to your library · ⌘S / Ctrl+S" }))
           .child(button("delete-current", "Delete", cx => this.deleteWorkflow(this.w.id, cx), { glyph: "trash", small: true, kind: "danger", disabled: Boolean(deletion && deletion.state !== "failed"), hint: "Delete this workflow, all its runs, agents and generated notes" })))
         .child(this.field("workflow"))))
-      .when(this.mode === "edit" && this.w.steps.length > 0, el => el.child(this.graph(latest)))
+      .when(this.mode === "edit" && this.w.steps.length > 0, el => el.child(this.builder(serious, all, latest, cx)))
       .when(this.mode === "edit" && !this.w.steps.length, el => el.child(this.empty()))
-      .when(this.mode === "runs" || this.w.steps.length > 0, el => el.child(this.details(serious, all, cx)))
+      .when(this.mode === "runs", el => el.child(this.details(serious, all, cx)))
       .child(this.footer(active, latest));
   }
 }

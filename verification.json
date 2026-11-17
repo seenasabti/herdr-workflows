@@ -605,5 +605,30 @@
       "stale timer cannot dismiss replacement",
       "manual dismissal and later occurrences"
     ]
+  },
+  "resizable_sections_1_8_2": {
+    "native_checks": "source and installed passed",
+    "automated_tests": {
+      "passed": 73,
+      "failed": 0
+    },
+    "native_control": "gpui-base v_resizable with two resizable_panel children",
+    "views_inspected": [
+      "Graph at 647px",
+      "Graph at 300px",
+      "List at 300px",
+      "Activity at 300px"
+    ],
+    "draft_and_library_preserved": true,
+    "preference_key": "workflows.section-height.v1",
+    "screenshots": [
+      "/tmp/workflows-resizable-sections.png",
+      "/tmp/workflows-resizable-graph-300.png",
+      "/tmp/workflows-resizable-list-300.png",
+      "/tmp/workflows-resizable-activity-300.png"
+    ],
+    "not_live_verified": [
+      "physical divider drag and saved-height restore: UI automation accessibility permission unavailable"
+    ]
   }
 }

@@ -47,11 +47,15 @@ export function nodeView(view, latest, height) {
   for (let x = (camera.x % spacing + spacing) % spacing; x < width; x += spacing) {
     for (let y = (camera.y % spacing + spacing) % spacing; y < height; y += spacing) grid.move_to(x, y).line_to(x + 1, y);
   }
-  return div().id("wf-node-canvas").relative().w_full().h(height).flex_none().overflow_hidden().rounded(9)
+  return div().id("wf-node-canvas").relative().size_full().min_h(0).min_w(0).overflow_hidden().rounded(9)
     .border_1().border_color(t.border).bg(tint(t.canvas, t.surface, 0.3))
     .tooltip("Drag the background or scroll to pan · Pinch or Ctrl/Cmd-scroll to zoom · Double-click to fit")
     .when(view.panning, el => el.cursor_grabbing()).when(!view.panning, el => el.cursor_grab())
-    .on_size_change((size, cx) => { if (Math.abs((view.canvasWidth ?? 0) - size.width) >= 1) { view.canvasWidth = size.width; cx.notify(); } })
+    .on_size_change((size, cx) => {
+      if (Math.abs((view.canvasWidth ?? 0) - size.width) >= 1 || Math.abs((view.canvasHeight ?? 0) - size.height) >= 1) {
+        view.canvasWidth = size.width; view.canvasHeight = size.height; cx.notify();
+      }
+    })
     .on_mouse_down("left", (e, cx) => {
       if (e.click_count === 2) { view.camera = null; view.panning = null; }
       else {
