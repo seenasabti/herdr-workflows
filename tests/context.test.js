@@ -69,7 +69,16 @@ function fakeCore() {
       return result({ tab: 'tab-' + launched, terminal: address });
     }
     assert.equal(cmd, 'hc');
-    if (args[0] === 'label' || args[0] === 'kill') return result({});
+    if (args[0] === 'ls') return result({ terminals: [...records.values()] });
+    if (args[0] === 'get') {
+      if (!records.has(args[1])) throw new Error('not_found: no such terminal');
+      return result(records.get(args[1]));
+    }
+    if (args[0] === 'kill') {
+      if (!records.has(args[1])) throw new Error('not_found: no such terminal');
+      records.get(args[1]).state = 'finished'; return result({});
+    }
+    if (args[0] === 'label') return result({});
     if (args[0] === 'wait') return result({ ended: true, reason: 'status', status: 'idle', turn: 1 });
     if (args[0] === 'read') return text(records.get(args.at(-1))?.output ?? 'Recent completion output: changed the intended file; validation passed.');
     if (args[0] === 'send') {

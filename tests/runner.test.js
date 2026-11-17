@@ -39,11 +39,14 @@ test('runner waits for readiness, submits only the prompt, and launches B once a
   assert.deepEqual(secondLaunch.argv, ['codex', '--no-daemon', '--model', 'second']);
 });
 test('blocked startup never submits a prompt or launches B; cancel kills only its terminal', async () => {
-  const calls = [];
+  const calls = []; let stopped = false;
   reset(async (cmd, args) => {
     calls.push([cmd, ...args]);
     if (cmd === 'herdr-app') return result({ tab: 'tab1', terminal: 't1' });
     if (args[0] === 'wait') return result({ ended: true, reason: 'status', status: 'blocked', turn: 1 });
+    if (args[0] === 'ls') return result({ terminals: [{ address: 't1', state: stopped ? 'finished' : 'live' }] });
+    if (args[0] === 'get') return result({ address: 't1', state: stopped ? 'finished' : 'live' });
+    if (args[0] === 'kill') stopped = true;
     return result({});
   });
   const r = new Runner(), { cx, flush } = context(), run = r.start(w, agents);
@@ -67,14 +70,16 @@ test('two visible copies cannot launch the same queued step', async () => {
   assert.equal(launches, 1);
 });
 test('Cancel kills a session while the readiness wait is still pending', async () => {
-  let release, signalBoot, signalKill;
+  let release, signalBoot, signalKill, stopped = false;
   const boot = new Promise(resolve => { release = resolve; });
   const entered = new Promise(resolve => { signalBoot = resolve; });
   const killed = new Promise(resolve => { signalKill = resolve; });
   reset(async (cmd, args) => {
     if (cmd === 'herdr-app') return result({ tab: 'tab1', terminal: 't1' });
     if (args[0] === 'wait') { signalBoot(); return boot; }
-    if (args[0] === 'kill') signalKill();
+    if (args[0] === 'ls') return result({ terminals: [{ address: 't1', state: stopped ? 'finished' : 'live' }] });
+    if (args[0] === 'get') return result({ address: 't1', state: stopped ? 'finished' : 'live' });
+    if (args[0] === 'kill') { stopped = true; signalKill(); }
     if (args[0] === 'send') assert.fail('Cancelled startup must never submit a prompt');
     return result({});
   });
@@ -84,15 +89,21 @@ test('Cancel kills a session while the readiness wait is still pending', async (
   assert.deepEqual(r.get(run.id).steps.map(s => s.status), ['cancelled', 'cancelled']);
 });
 test('retrying a legacy timeout stops its previous terminal before creating a fresh attempt', async () => {
-  const calls = [];
-  reset(async (cmd, args) => { calls.push([cmd, ...args]); return result({}); });
+  const calls = []; let stopped = false;
+  reset(async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args[0] === 'ls') return result({ terminals: [{ address: 'old', state: stopped ? 'finished' : 'live' }] });
+    if (args[0] === 'get') return result({ address: 'old', state: stopped ? 'finished' : 'live' });
+    if (args[0] === 'kill') stopped = true;
+    return result({});
+  });
   const r = new Runner(), { cx, flush } = context(), run = r.start(w, agents);
   r.update(run.id, 'a', { status: 'timeout', terminal: 'old', submittedTurn: 1, launched: Date.now() - 120000 });
   assert.deepEqual(r.get(run.id).steps.map(s => s.status), ['timeout', 'queued']);
   r.retry(run.id, 'a', cx); r.retry(run.id, 'a', cx); await flush();
   const a = r.get(run.id).steps[0];
   assert.equal(a.status, 'queued'); assert.equal(a.attempt, 1); assert.equal(a.terminal, null);
-  assert.deepEqual(calls, [['hc', 'kill', 'old']]);
+  assert.deepEqual(calls.filter(call => call[1] === 'kill'), [['hc', 'kill', 'old']]);
 });
 test('a timed-out final step prevents another Run until the old run is cancelled', () => {
   reset(async () => result({}));

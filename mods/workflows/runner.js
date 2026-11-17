@@ -10,8 +10,8 @@ export const CAPS = "workflows.agents.v1";
 export const LIBRARY = "workflows.library.v1", DRAFT = "workflows.draft.v1", DELETIONS = "workflows.deletions.v1";
 const message = e => String(e?.message ?? e);
 const absent = e => /not_found|not found|no such terminal/i.test(message(e));
-async function json(command, args, timeout = 35000) {
-  const r = await exec(command, args, { timeout });
+async function json(command, args, timeout = 35000, options = {}) {
+  const r = await exec(command, args, { ...options, timeout });
   let value;
   try { value = JSON.parse(r.stdout); } catch { throw new Error(r.stderr || r.stdout || `${command} returned no result`); }
   if (r.code !== 0 || value?.error) throw new Error(value?.error?.message ?? value?.error ?? r.stderr ?? `${command} failed`);
@@ -170,28 +170,28 @@ export class Runner {
         // Label the exact attempt before submitting; assists inspection and duplicate diagnosis.
         await json("hc", ["label", tab.terminal, `workflows.workflow=${r.workflow}`, `workflows.run=${id}`, `workflows.step=${sid}`, `workflows.attempt=${s.attempt}`]);
         this.update(id, sid, { launchPending: false });
-        if (!this.get(id) || this.get(id).cancelled) { try { await json("hc", ["kill", tab.terminal]); } catch (e) { if (!absent(e)) throw e; } this.update(id, sid, { status: "cancelled", detail: "Cancelled" }); return; }
+        if (!this.get(id) || this.get(id).cancelled) { this.cancel(id, cx); return; }
         this.update(id, sid, { detail: "Waiting for the fresh CLI’s first ready status…" });
         const boot = await json("hc", ["wait", tab.terminal, "--timeout", "60"], 70000);
         if (this.get(id)?.steps.find(s => s.id === sid)?.status === "timing_out" || this.get(id)?.steps.find(s => s.id === sid)?.status === "timeout") return;
         if (this.overdue(this.get(id)?.steps.find(s => s.id === sid))) { this.beginTimeout(id, sid, cx); return; }
         if (boot.status === "blocked") throw new Error("blocked: CLI needs input during startup");
         if (!boot.ended || boot.reason !== "status" || !["idle", "done"].includes(boot.status)) throw new Error("CLI did not become ready within 60 seconds. Open its tab and resolve startup, then Retry.");
-        if (!this.get(id) || this.get(id).cancelled) { try { await json("hc", ["kill", tab.terminal]); } catch (e) { if (!absent(e)) throw e; } this.update(id, sid, { status: "cancelled", detail: "Cancelled" }); return; }
+        if (!this.get(id) || this.get(id).cancelled) { this.cancel(id, cx); return; }
         this.update(id, sid, { status: "submitting", detail: "Waiting for CLI readiness and submitting this step’s prompt…" });
         const prompt = handoffInstruction(r, s, withUpstreamContext(r, s, retryPrompt(s)));
         this.update(id, sid, { submittedPrompt: prompt });
         const sent = await json("hc", ["send", "--if", "idle", "--wait", "--timeout", "20", "--", tab.terminal, prompt], 100000);
-        if (!this.get(id) || this.get(id).cancelled) { this.update(id, sid, { status: "cancelled", detail: "Cancelled" }); return; }
+        if (!this.get(id) || this.get(id).cancelled) { this.cancel(id, cx); return; }
         if (["timing_out", "timeout"].includes(this.get(id)?.steps.find(s => s.id === sid)?.status)) return;
         this.update(id, sid, { submittedTurn: sent.turn, submitted: Date.now(), status: "running", detail: "Waiting for the submitted turn" });
         this.accept(id, sid, sent.wait, sent.turn, cx);
       } catch (e) {
         if (spawnRequested && !this.get(id)?.steps.find(s => s.id === sid)?.terminal) this.update(id, sid, { launchUnresolved: true });
         const text = message(e), blocked = /blocked/i.test(text);
-        if (this.get(id)?.cancelled) this.update(id, sid, { status: "cancelled", detail: "Cancelled" });
+        if (this.get(id)?.cancelled) this.cancel(id, cx);
         else if (!["timing_out", "timeout"].includes(this.get(id)?.steps.find(s => s.id === sid)?.status)) this.update(id, sid, { status: blocked ? "needs_input" : "failed", detail: blocked ? "CLI needs input before the prompt could be submitted. Open its tab, resolve it, then Retry in a fresh session." : `${text}\nOpen the tab to inspect; Retry starts a fresh session.` });
-      } finally { if (this.get(id)?.steps.find(s => s.id === sid)?.attempt === attempt) this.update(id, sid, { launchPending: false }); this.busy.delete(id); cx.notify(); }
+      } finally { if (this.get(id)?.steps.find(s => s.id === sid)?.attempt === attempt) this.update(id, sid, { launchPending: false }); this.busy.delete(id); if (this.get(id)?.cancelled && !this.deletion(this.get(id).workflow)) this.cancel(id, cx); cx.notify(); }
     });
   }
   accept(id, sid, wait, baseline, cx) {
@@ -342,13 +342,13 @@ export class Runner {
     this.cancelBusy.add(id);
     cx.spawn(async cx => {
       try {
-        for (const s of this.get(id).steps.filter(s => ["running", "needs_input", "submitting", "launching", "saving_context", "failed", "timing_out", "timeout", "cancelling"].includes(s.status))) {
-          this.update(id, s.id, { status: "cancelling" });
-          if (s.terminal) {
-            try { await json("hc", ["kill", s.terminal]); }
-            catch (e) { if (!/not_found|finished|not found/i.test(message(e))) throw e; }
-          }
-          this.update(id, s.id, { status: "cancelled", detail: "Cancelled" });
+        for (const s of this.get(id).steps.filter(s => s.terminal || s.launchPending || s.launchUnresolved || ["running", "needs_input", "submitting", "launching", "saving_context", "failed", "timing_out", "timeout", "cancelling"].includes(s.status))) {
+          const completed = s.status === "complete";
+          if (!completed) this.update(id, s.id, { status: "cancelling" });
+          if (!s.terminal && s.launchPending) { this.update(id, s.id, { detail: "Waiting for the starting tab so its agents can be stopped." }); continue; }
+          await this.stopStepAgents(r, s);
+          const current = this.get(id)?.steps.find(step => step.id === s.id);
+          if (current && !completed) this.update(id, s.id, { status: "cancelled", detail: "Cancelled" });
         }
       } catch (e) { this.update(id, null, { cancelError: `Could not stop agent: ${message(e)}. Open its tab and stop it manually, then Cancel again.` }); }
       finally { this.cancelBusy.delete(id); cx.notify(); }
@@ -360,13 +360,87 @@ export class Runner {
     this.busy.add(id);
     cx.spawn(async cx => {
       try {
-        if (s.terminal) { try { await json("hc", ["kill", s.terminal]); } catch (e) { if (!/not_found|finished|not found/i.test(message(e))) throw e; } }
+        await this.stopStepAgents(r, s);
+        const current = this.get(id), step = current?.steps.find(step => step.id === sid);
+        if (!current || current.cancelled || this.deletion(current.workflow) || step?.attempt !== s.attempt) return;
         this.update(id, sid, { status: "queued", terminal: null, tab: null, submittedTurn: null, blockedTurn: null, launched: null, agentExitedAt: null, timedOutAt: null, timeoutPhase: null, timeoutError: null, timeoutStoppedAt: null,
+          stopTargets: null, launchPending: false, launchUnresolved: false,
           retryContext: s.checkpoint ?? s.retryContext, checkpointHistory: s.checkpoint ? [...(s.checkpointHistory ?? []), s.checkpoint].slice(-10) : s.checkpointHistory,
           attempt: s.attempt + 1, detail: s.checkpoint ? "Retry queued with the saved progress report" : "Retry queued in a fresh session" });
       } catch (e) { this.update(id, sid, { detail: `Could not stop previous session: ${message(e)}. Stop it in its tab before Retry.` }); }
       finally { this.busy.delete(id); cx.notify(); }
     });
+  }
+  async stopStepAgents(run, original) {
+    let step = this.get(run.id)?.steps.find(s => s.id === original.id);
+    if (!step || step.attempt !== original.attempt) return;
+    if (!step.terminal && step.tabName) {
+      const tab = spaces().find(space => space.id === run.space)?.tabs.find(tab => tab.name === step.tabName);
+      const pane = tab && panes().find(p => p.tab === tab.id && p.terminal);
+      if (pane) { this.update(run.id, step.id, { terminal: pane.terminal, tab: tab.id, launchUnresolved: false }); step = this.get(run.id).steps.find(s => s.id === step.id); }
+    }
+    if (!step.terminal) {
+      if (step.launchPending || step.launchUnresolved) throw new Error("The previous launch is unresolved. Inspect its tab before retrying shutdown.");
+      return;
+    }
+    const root = step.terminal, machine = root.includes("/") ? root.slice(0, root.lastIndexOf("/")) : run.machine ?? null;
+    const addressOn = address => machine && address && !address.includes("/") ? `${machine}/${address}` : address;
+    const parentOf = terminal => terminal.parent && !terminal.parent.includes("/") && terminal.address?.includes("/")
+      ? terminal.address.slice(0, terminal.address.lastIndexOf("/") + 1) + terminal.parent : terminal.parent;
+    const targets = new Map((step.stopTargets ?? []).map(t => [t.address, t]));
+    if (!targets.has(root)) targets.set(root, { address: root });
+    const owned = terminal => {
+      const labels = terminal.labels ?? {};
+      if (labels["workflows.run"] && labels["workflows.run"] !== run.id
+          || labels["workflows.workflow"] && labels["workflows.workflow"] !== run.workflow
+          || labels["workflows.step"] && labels["workflows.step"] !== step.id
+          || labels["workflows.attempt"] != null && String(labels["workflows.attempt"]) !== String(step.attempt)) {
+        throw new Error(`Agent ${terminal.address ?? root} no longer belongs to this attempt; it was left untouched.`);
+      }
+    };
+    // Verify the root before adopting its descendants, including after a failed stop.
+    try { owned(await json("hc", ["get", root], 3000)); } catch (e) { if (!absent(e)) throw e; }
+    const discover = async () => {
+      const all = await json("hc", ["ls", "--all"], 4000, { on: machine });
+      if (!Array.isArray(all?.terminals)) throw new Error("Core did not return its agent list.");
+      return all.terminals.map(t => ({ ...t, address: addressOn(t.address), parent: addressOn(t.parent) }));
+    };
+    const expand = snapshot => {
+      let added = true;
+      while (added) {
+        added = false;
+        for (const terminal of snapshot) {
+          const parent = parentOf(terminal);
+          if (terminal.address && parent && targets.has(parent) && !targets.has(terminal.address)) {
+            targets.set(terminal.address, { address: terminal.address, parent, created: terminal.created_ms }); added = true;
+          }
+        }
+      }
+      this.update(run.id, step.id, { stopTargets: [...targets.values()] });
+    };
+    let snapshot = terminals(), discoveryError;
+    try { snapshot = [...snapshot, ...await discover()]; } catch (e) { discoveryError = e; }
+    expand(snapshot);
+    // A final discovery catches children spawned while their parents were stopping.
+    for (let pass = 0; pass < 3; pass++) {
+      const results = await Promise.allSettled([...targets.values()].map(async target => {
+        let terminal;
+        try { terminal = await json("hc", ["get", target.address], 3000); } catch (e) { if (absent(e)) return; throw e; }
+        owned(terminal);
+        if (target.parent && (parentOf({ ...terminal, address: target.address }) !== target.parent || target.created != null && terminal.created_ms !== target.created)) {
+          throw new Error(`Agent ${target.address} changed ownership; it was left untouched.`);
+        }
+        if (!["live", "finished"].includes(terminal.state)) throw new Error(`Could not verify agent ${target.address}.`);
+        if (terminal.state !== "finished") { try { await json("hc", ["kill", target.address], 6000); } catch (e) { if (!absent(e) && !/finished/i.test(message(e))) throw e; } }
+        try { const stopped = await json("hc", ["get", target.address], 3000); if (stopped.state !== "finished") throw new Error(`Agent ${target.address} is still live.`); } catch (e) { if (!absent(e)) throw e; }
+      }));
+      const errors = results.filter(result => result.status === "rejected").map(result => message(result.reason));
+      if (errors.length) throw new Error(errors.join("; "));
+      if (discoveryError) throw new Error(`Could not verify child-agent shutdown: ${message(discoveryError)}`);
+      const current = await discover(); expand(current);
+      if (!current.some(t => targets.has(t.address) && t.state !== "finished")) return;
+    }
+    throw new Error("Child agents are still starting or stopping. Retry shutdown before continuing.");
   }
   deleteWorkflow(id, cx, name) {
     if (checking()) return;
