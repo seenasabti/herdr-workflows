@@ -1,8 +1,7 @@
 import { div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, Button } from "gpui-base";
-import { theme } from "herdr";
 import { layoutGraph, graphCamera, zoomCamera, revealNode } from "./diagram.js";
-import { icon, tint, colorFor, titles, statusIcon } from "./ui.js";
+import { workflowTheme, icon, tint, colorFor, titles, statusIcon } from "./ui.js";
 import { tuningSummary } from "./execution.js";
 
 const pathElement = (path, color, width, height) => window.paint_path(path.build(), color).absolute().left(0).top(0).w(width).h(height);
@@ -17,7 +16,7 @@ export function zoomGraph(view, factor, anchor) {
 }
 
 export function nodeView(view, latest, height) {
-  const t = theme(), layout = layoutGraph(view.w.steps), width = view.canvasWidth ?? Math.max(220, view.width - 26);
+  const t = workflowTheme(), layout = layoutGraph(view.w.steps), width = view.canvasWidth ?? Math.max(220, view.width - 26);
   let camera = graphCamera(layout, width, height, view.camera);
   if (view.revealNode) {
     if (view.camera) view.camera = camera = revealNode(camera, layout.nodes.find(n => n.id === view.revealNode), width, height);
@@ -29,7 +28,7 @@ export function nodeView(view, latest, height) {
   for (const edge of layout.edges) {
     const parentStatus = latest?.steps.find(s => s.id === edge.from)?.status;
     const selected = edge.to === view.selected || edge.from === view.selected;
-    const color = edge.invalid ? t.blocked : selected ? t.accent : parentStatus === "complete" ? colorFor("complete") : tint(t.canvas, t.muted, 0.55);
+    const color = edge.invalid ? t.blocked : selected ? t.nodeAccent : parentStatus === "complete" ? colorFor("complete") : tint(t.canvas, t.muted, 0.55);
     if (!strokes.has(color)) { strokes.set(color, PathBuilder.stroke(selected ? 1.8 : 1.4)); arrows.set(color, PathBuilder.fill()); }
     const path = strokes.get(color), a = point(edge.start), b = point(edge.end), middle = (a.y + b.y) / 2;
     path.move_to(a.x, a.y);
@@ -89,9 +88,9 @@ export function nodeView(view, latest, height) {
       const tooltip = `${s.name || "Unnamed step"}\nRun order: ${n.index + 1} of ${layout.nodes.length}\n${agent?.name ?? (s.agent || "Choose an agent")} · ${model}${tuningSummary(s) ? "\n" + tuningSummary(s) : ""}${live ? "\n" + titles[live.status] : incomplete ? "\nNeeds setup" : ""}\nSelect to edit settings`;
       const node = Button.new(`wf-node-${n.id}`).absolute().left(p.x).top(p.y).w(n.width * scale).h(n.height * scale).min_w(0)
         .px(Math.max(5, 10 * scale)).py(6 * scale).rounded(Math.max(5, 9 * scale)).flex().flex_col().items_start().justify_center().gap(compact ? 3 : 5)
-        .border_1().border_color(selected ? t.accent : n.invalid ? t.blocked : t.border)
-        .bg(selected ? tint(t.surface, t.accent, 0.1) : t.surface).text_color(t.foreground).cursor_pointer()
-        .shadow_sm().hover(el => el.bg(selected ? tint(t.surface, t.accent, 0.17) : t.hover)).focus(el => el.border_color(t.accent))
+        .border_1().border_color(selected ? t.nodeAccent : n.invalid ? t.blocked : t.border)
+        .bg(selected ? tint(t.surface, t.nodeAccent, 0.1) : t.surface).text_color(t.foreground).cursor_pointer()
+        .shadow_sm().hover(el => el.bg(selected ? tint(t.surface, t.nodeAccent, 0.17) : t.hover)).focus(el => el.border_color(t.nodeAccent))
         .selected(selected).accessibility_label(`Edit step ${n.index + 1}: ${s.name || "Unnamed step"}`).tooltip(tooltip)
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); })
         .on_click((_e, cx) => { view.select(n.id); cx.notify(); })

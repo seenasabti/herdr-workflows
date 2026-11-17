@@ -1,10 +1,10 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, v_resizable, resizable_panel, Button, Popover, ScrollHandle, Input, InputState, Textarea, TextareaState } from "gpui-base";
-import { theme, shared, setShared, spaces, run, checking, nextCommand, readTextFile, appHome, focused, props } from "herdr";
+import { shared, setShared, spaces, run, checking, nextCommand, readTextFile, appHome, focused, props } from "herdr";
 import { copy, uid, step, workflow, validate, ordered, isChain, reorderSteps, restoreRemovedStep, activeStates } from "./graph.js";
 import { executionOptions, normalizeSpeed, tuningSummary } from "./execution.js";
 import { Runner, RUNS, CAPS, LIBRARY, DRAFT, discover } from "./runner.js";
-import { titles, icon, tint, colorFor, statusIcon, badge, button, label, hint, section, runStatus } from "./ui.js";
+import { workflowTheme, titles, icon, tint, colorFor, statusIcon, badge, button, label, hint, section, runStatus } from "./ui.js";
 import { nodeView, zoomGraph } from "./node-view.js";
 import { CONTEXT_OPTIONS, contextMode } from "./context.js";
 import { AutoDismissNotices } from "./notices.js";
@@ -255,7 +255,7 @@ export default class Workflows extends View {
   deletionNotice(job) {
     if (job.state === "failed") return this.notice(job.error, cx => this.deleteWorkflow(job.id, cx), "Retry delete", true);
     if (job.state === "complete") return this.notice(`Deleted “${job.name}”, its agents and generated notes.`, () => { this.notices.dismiss(`deleted:${job.id}`); this.lastDeleted = null; }, "Dismiss");
-    const t = theme();
+    const t = workflowTheme();
     return h_flex().p(10).gap(8).items_center().rounded(8).border_1().border_color(t.border).bg(t.surface)
       .child(icon("spinner", 14).spin(1000).text_color(t.accent))
       .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted).child(job.detail || `Deleting “${job.name}” and removing its agents…`));
@@ -269,7 +269,7 @@ export default class Workflows extends View {
     else this.error = "This step’s tab has been closed. Its last status is preserved in Activity.";
   }
   field(key, multiline = false) {
-    const t = theme();
+    const t = workflowTheme();
     return (multiline ? Textarea.new(this.inputs[key]).h(this.height < 650 ? 106 : 132) : Input.new(this.inputs[key]).h(key === "workflow" ? 36 : 34))
       .w_full().min_w(0).px(10).rounded(8).border_1().border_color(this.focusedField === key ? t.accent : t.input)
       .bg(t.background).text_color(t.foreground).text_size(key === "workflow" ? 14 : 12.5)
@@ -284,7 +284,7 @@ export default class Workflows extends View {
     this.tuningNote = reset ? "Unsupported performance settings returned to Default for this model." : null;
   }
   picker(id, current, options, choose, glyph, disabled = false) {
-    const t = theme(), selected = options.findIndex(o => o.selected);
+    const t = workflowTheme(), selected = options.findIndex(o => o.selected);
     const commit = (index) => { const option = options[index]; if (!option) return; choose(option.id); this.menu = null; this.draft(); this.populate(); };
     const list = v_flex().id(`wf-options-${id}`).w(Math.max(220, Math.min(350, this.width - 28))).max_h(280).p(5).gap(2)
       .overflow_y_scrollbar().rounded(10).bg(t.popover).border_1().border_color(t.border)
@@ -311,7 +311,7 @@ export default class Workflows extends View {
       .content(list);
   }
   libraryMenu(cx) {
-    const t = theme(), saved = shared(LIBRARY) ?? [], job = this.runner.deletion(this.lastDeleted) ?? this.runner.deletion(this.w.id);
+    const t = workflowTheme(), saved = shared(LIBRARY) ?? [], job = this.runner.deletion(this.lastDeleted) ?? this.runner.deletion(this.w.id);
     return Popover.new("wf-library").open(Boolean(this.library)).anchor("top_right")
       .on_open_change((open, cx) => { this.library = open; if (open) this.menu = null; cx.notify(); })
       .trigger(button("library", this.width < 330 ? "" : "Library", () => {}, { glyph: "library", kind: "ghost", small: true, hint: "Open a saved workflow" }))
@@ -338,7 +338,7 @@ export default class Workflows extends View {
           .child(button("duplicate", "Duplicate", () => this.duplicate(), { glyph: "copy", disabled: !this.w.steps.length }).flex_1())));
   }
   empty() {
-    const t = theme();
+    const t = workflowTheme();
     const tile = (name, glyph) => v_flex().w(this.width < 330 ? 56 : 67).h(62).gap(6).items_center().justify_center().rounded(10).border_1().border_color(t.border).bg(t.surface)
       .child(icon(glyph, 19).text_color(t.accent)).child(div().text_size(10.5).text_color(t.muted).child(name));
     return v_flex().id("wf-empty").flex_1().min_h(0).overflow_y_scrollbar().px(20).py(30).gap(18).items_center().justify_center()
@@ -358,7 +358,7 @@ export default class Workflows extends View {
     if (mode === "list") this.graphScroll.scroll_to_item(Math.max(0, ordered(this.w.steps).findIndex(s => s.id === this.selected)));
   }
   graph(latest) {
-    const t = theme(), steps = ordered(this.w.steps);
+    const t = workflowTheme(), steps = ordered(this.w.steps);
     const selectedIndex = steps.findIndex(s => s.id === this.selected), graph = this.presentation === "graph";
     const movement = direction => {
       if (this.runner.deletion(this.w.id)) return "Wait for workflow deletion to finish.";
@@ -400,7 +400,7 @@ export default class Workflows extends View {
         .child(button("independent", "Independent", () => this.addStep(true), { glyph: "branch", small: true, kind: "ghost", hint: "Add a separate starting step with no dependencies" }).flex_1()));
   }
   linearView(latest) {
-    const t = theme(), steps = ordered(this.w.steps);
+    const t = workflowTheme(), steps = ordered(this.w.steps);
     return v_flex().id("wf-graph").flex_1().min_h(0).min_w(0).overflow_y_scrollbar().track_scroll(this.graphScroll).px(12).pb(8)
         .children(steps.map((s, i) => {
           const selected = s.id === this.selected, live = latest?.steps.find(x => x.id === s.id);
@@ -413,23 +413,23 @@ export default class Workflows extends View {
               .child(div().min_w(0).truncate().text_size(10).child(s.upstream.map(id => steps.find(x => x.id === id)?.name ?? "Missing step").join(" + ")))))
             .when(i > 0 && !s.upstream.length, el => el.child(div().h(7)))
             .child(Button.new(`wf-step-${s.id}`).w_full().min_w(0).px(10).py(9).gap(9).flex().items_center().rounded(9)
-              .border_1().border_color(selected ? t.accent : t.border).bg(selected ? tint(t.surface, t.accent, 0.07) : t.surface)
-              .hover(el => el.bg(selected ? tint(t.surface, t.accent, 0.11) : t.hover)).focus(el => el.border_color(t.accent))
+              .border_1().border_color(selected ? t.nodeAccent : t.border).bg(selected ? tint(t.surface, t.nodeAccent, 0.07) : t.surface)
+              .hover(el => el.bg(selected ? tint(t.surface, t.nodeAccent, 0.11) : t.hover)).focus(el => el.border_color(t.nodeAccent))
               .accessibility_label(`Edit ${s.name || "unnamed step"}`).selected(selected).tooltip(`Edit ${s.name || "step"}`)
               .on_click((_e, cx) => { this.select(s.id); cx.notify(); })
               .child(div().size(28).flex_none().flex().items_center().justify_center().rounded(8)
-                .bg(selected ? t.accent : t.raised).text_color(selected ? t.accent_foreground : t.muted).text_size(11).font_semibold().child(String(i + 1).padStart(2, "0")))
+                .bg(selected ? t.nodeAccent : t.raised).text_color(selected ? t.nodeAccentForeground : t.muted).text_size(11).font_semibold().child(String(i + 1).padStart(2, "0")))
               .child(v_flex().flex_1().min_w(0).gap(4)
                 .child(div().text_size(12.5).font_semibold().truncate().child(s.name || "Name this step"))
                 .child(div().text_size(10.5).text_color(t.muted).truncate().child(incomplete ? "Add a prompt and choose an agent" : `${agent?.name ?? s.agent} · ${model}`))
                 .when(Boolean(tuningSummary(s)), el => el.child(div().text_size(10).text_color(t.muted).truncate().child(tuningSummary(s)))))
               .when(Boolean(live), el => el.child(div().tooltip(titles[live.status]).child(statusIcon(live.status))))
               .when(!live && incomplete, el => el.child(div().size(5).rounded(3).bg(t.muted).tooltip("This step needs a little setup")))
-              .when(!live && !incomplete && selected, el => el.child(icon("chevron-right", 13).text_color(t.accent))));
+              .when(!live && !incomplete && selected, el => el.child(icon("chevron-right", 13).text_color(t.nodeAccent))));
         }));
   }
   settings() {
-    const t = theme(), s = this.w.steps.find(s => s.id === this.selected);
+    const t = workflowTheme(), s = this.w.steps.find(s => s.id === this.selected);
     if (!s) return hint("Select a step to edit its settings.");
     const agent = this.agents.find(a => a.key === s.agent), index = ordered(this.w.steps).findIndex(x => x.id === s.id);
     const execution = executionOptions(agent, s.modelMode === "custom" && !s.model ? "__custom_pending__" : s.model);
@@ -504,7 +504,7 @@ export default class Workflows extends View {
           .child(hint("Counts from launch, including time waiting for input. Retry uses the saved report. This is a runtime limit, not a dollar budget.")))));
   }
   runCard(r) {
-    const t = theme(), status = runStatus(r), complete = r.steps.filter(s => s.status === "complete").length;
+    const t = workflowTheme(), status = runStatus(r), complete = r.steps.filter(s => s.status === "complete").length;
     const deletion = this.runner.deletion(r.workflow);
     const active = !["complete", "cancelled"].includes(status);
     const expanded = this.expanded[r.id] ?? active;
@@ -568,7 +568,7 @@ export default class Workflows extends View {
         .child(hint("Removes all runs, agents and generated notes for this workflow."))));
   }
   runs() {
-    const t = theme(), active = spaces().find(s => s.active);
+    const t = workflowTheme(), active = spaces().find(s => s.active);
     const all = shared(RUNS) ?? [];
     const rank = r => runStatus(r) === "needs_input" ? 0 : ["failed", "timeout"].includes(runStatus(r)) ? 1 : !["complete", "cancelled"].includes(runStatus(r)) ? 2 : 3;
     const runs = (this.thisSpace ? all.filter(r => r.space === active?.id) : [...all]).sort((a, b) => rank(a) - rank(b) || b.created - a.created);
@@ -584,14 +584,14 @@ export default class Workflows extends View {
       .children(runs.map(r => this.runCard(r)));
   }
   notice(text, action, actionLabel = "Dismiss", danger = false) {
-    const t = theme();
+    const t = workflowTheme();
     return h_flex().px(10).py(8).gap(7).items_center().rounded(8).bg(tint(t.surface, danger ? t.blocked : t.accent, 0.08)).border_1().border_color(t.border)
       .child(icon(danger ? "alert" : "check", 13).text_color(danger ? t.blocked : t.accent))
       .child(div().min_w(0).flex_1().text_size(11).line_height(1.4).text_color(danger ? t.blocked : t.foreground).child(text))
       .child(button(`notice-${text.slice(0, 24).replace(/[^a-z0-9]/gi, "-")}-${actionLabel}`, actionLabel, action, { small: true, kind: "ghost" }));
   }
   footer(active, latest) {
-    const t = theme(), errors = validate(this.w, this.agents);
+    const t = workflowTheme(), errors = validate(this.w, this.agents);
     const deletion = this.runner.deletion(this.w.id);
     const unfinished = latest && !latest.cancelled && latest.steps.some(s => activeStates.includes(s.status) || ["failed", "timeout"].includes(s.status));
     if (this.mode === "runs") return h_flex().h(48).px(12).py(8).gap(10).items_center().flex_none().border_t_1().border_color(t.border)
@@ -615,9 +615,9 @@ export default class Workflows extends View {
   }
   builder(serious, all, latest, cx) {
     if (this.host.detached()) return v_flex().flex_1().min_h(0).min_w(0)
-      .child(h_flex().px(14).py(10).gap(8).items_center().flex_none().border_b_1().border_color(theme().border)
-        .child(icon("pop-out", 13).text_color(theme().muted))
-        .child(div().flex_1().min_w(0).text_size(11).text_color(theme().muted).child("Workflow view is detached"))
+      .child(h_flex().px(14).py(10).gap(8).items_center().flex_none().border_b_1().border_color(workflowTheme().border)
+        .child(icon("pop-out", 13).text_color(workflowTheme().muted))
+        .child(div().flex_1().min_w(0).text_size(11).text_color(workflowTheme().muted).child("Workflow view is detached"))
         .child(button("dock-graph", "Dock back", () => this.dockGraph(), { small: true, glyph: "dock", kind: "ghost" })))
       .child(this.details(serious, all, cx));
     const available = this.sectionsHeight ?? Math.max(200, this.height - 300);
@@ -656,7 +656,7 @@ export default class Workflows extends View {
       this.agents = (shared(CAPS) ?? {})[spaces().find(s => s.active)?.machine ?? ""] ?? [];
       this.graphState.publishCamera(this);
       const latest = (shared(RUNS) ?? []).find(r => r.workflow === this.w.id && r.space === spaces().find(s => s.active)?.id);
-      return v_flex().id("wf-floating-graph").size_full().min_w(0).min_h(0).rounded(10).border_1().border_color(theme().border).bg(theme().canvas).text_color(theme().foreground).track_focus(this.handle)
+      return v_flex().id("wf-floating-graph").size_full().min_w(0).min_h(0).rounded(10).border_1().border_color(workflowTheme().border).bg(workflowTheme().canvas).text_color(workflowTheme().foreground).track_focus(this.handle)
         .on_size_change((size, cx) => { if (Math.abs(this.width - size.width) >= 1 || Math.abs(this.height - size.height) >= 1) { this.width = size.width; this.height = size.height; cx.notify(); } })
         .on_mouse_down("left", (e, cx) => { if ((e.local_position?.y ?? 44) >= 44) cx.stop_propagation(); })
         .child(this.graph(latest));
@@ -664,7 +664,7 @@ export default class Workflows extends View {
     if (this.runner.deletion(this.w.id)?.state === "complete") {
       this.lastDeleted = this.w.id; this.load(workflow(this.agents[0]?.key));
     }
-    const t = theme(), active = spaces().find(s => s.active);
+    const t = workflowTheme(), active = spaces().find(s => s.active);
     const deletion = this.runner.deletion(this.w.id), observed = deletion ?? this.runner.deletion(this.lastDeleted);
     if (!checking() && (active?.machine ?? null) !== this.machine && !this.refreshing) this.refresh(cx);
     const all = shared(RUNS) ?? [], pending = all.filter(r => !["complete", "cancelled"].includes(runStatus(r)));

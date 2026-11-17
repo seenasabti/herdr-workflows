@@ -34,6 +34,8 @@ When upgrading from the old names, finish or cancel active runs first. Copy per-
 
 Each running agent gets a persistent Catppuccin pastel color, matched across its sidebar row, tab and pane header. New agents use unused colors first; after the saved palette is exhausted, colors are reused deterministically. The palette follows the custom Oh My Zsh theme, with a small gap between sidebar agents.
 
+The Workflows panel uses Catppuccin Peach for node selection highlights. Action icons, buttons and control focus states use separate neutral colors from the active theme; surface and status colors also follow that theme.
+
 1. Open **Workflows** and create a workflow, or try the **Plan → Build → Review** starter.
 2. Select each step to configure its prompt and agent. Use **Wait for other steps** to set dependencies and upstream context.
 3. Use the **Save icon**, then **Run** in your selected space and worktree. Follow progress in **Activity**.

@@ -1008,5 +1008,17 @@
       "Installed builder visually verified: Save/Delete icons and Run caption.",
       "Running app reported no errors."
     ]
+  },
+  "panel_colors_1_13_2": {
+    "date": "2026-11-17",
+    "scope": "Workflows panel only; graph and list node styling is separate from action icons and buttons.",
+    "node_accent": "Catppuccin Peach #fab387, with #11111b for text on a solid accent.",
+    "action_colors": "Neutral solid/solid_foreground colors from the active Herdr theme.",
+    "checks": [
+      "Modified JavaScript syntax and whitespace checks passed.",
+      "Native mod checks passed; the running app reports no errors.",
+      "Visually verified orange selected nodes with neutral workflow icon and Run button.",
+      "Installed layout restored byte-for-byte; no layout or global theme changes are included."
+    ]
   }
 }
