@@ -7,7 +7,7 @@ export function tint(base, color, amount = 0.12) {
   if (!/^#[a-f\d]{6,8}$/i.test(base ?? "") || !/^#[a-f\d]{6,8}$/i.test(color ?? "")) return base;
   return "#" + [1, 3, 5].map(i => Math.round(parseInt(base.slice(i, i + 2), 16) * (1 - amount) + parseInt(color.slice(i, i + 2), 16) * amount).toString(16).padStart(2, "0")).join("");
 }
-export const icon = (name, size = 15) => svg(`mods/workflows/icons/${name}.svg`).size(size).flex_none();
+export const icon = (name, size = 15) => svg(`mods/herdr-workflows/icons/${name}.svg`).size(size).flex_none();
 export function colorFor(status) {
   const t = theme();
   return ["failed", "timeout", "timing_out", "needs_input"].includes(status) ? t.blocked

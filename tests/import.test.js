@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeWorkflowImport } from '../mods/workflows/import.js';
-import { validate } from '../mods/workflows/graph.js';
+import { normalizeWorkflowImport } from '../mods/herdr-workflows/import.js';
+import { validate } from '../mods/herdr-workflows/graph.js';
 
 const step = (id, upstream = []) => ({ id, name: id, prompt: `Task ${id}`, agent: 'codex', upstream });
 const workflow = () => ({ id: 'workflow-1', name: 'Imported workflow', steps: [step('a'), step('b', ['a'])] });

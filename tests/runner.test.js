@@ -6,8 +6,8 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { reset, state, setTerminals, setMachines } = await import('./herdr-stub.js');
-const { Runner, RUNS, LIBRARY, DRAFT, DELETIONS } = await import('../mods/workflows/runner.js');
-const { reorderSteps } = await import('../mods/workflows/graph.js');
+const { Runner, RUNS, LIBRARY, DRAFT, DELETIONS } = await import('../mods/herdr-workflows/runner.js');
+const { reorderSteps } = await import('../mods/herdr-workflows/graph.js');
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'], modelFlag: '--model' }];
 const w = { id: 'wf', name: 'test', steps: ['a', 'b'].map((id, i) => ({ id, name: id, agent: 'codex', model: i ? 'second' : 'first', prompt: 'ONLY ' + id, timeout: 1, upstream: i ? ['a'] : [], upstreamContext: 'off' })) };
 const result = x => ({ code: 0, stdout: JSON.stringify(x), stderr: '' });
@@ -145,12 +145,12 @@ test('Delete removes completed and active agents, retired retries, descendants a
   r.update(first.id, 'a', { status: 'complete', terminal: 'old-a' }); r.update(first.id, 'b', { status: 'complete', terminal: 'old-b' });
   const second = r.start(w, agents);
   r.update(second.id, 'a', { status: 'running', terminal: 'live-a' });
-  core.records.set('old-a', terminal('old-a', { 'workflows.run': first.id }, { state: 'finished' }));
-  core.records.set('old-b', terminal('old-b', { 'workflows.run': first.id }, { state: 'finished' }));
-  core.records.set('retry-retired', terminal('retry-retired', { 'workflows.run': first.id }, { state: 'finished' }));
-  core.records.set('live-a', terminal('live-a', { 'workflows.workflow': w.id, 'workflows.run': second.id }));
+  core.records.set('old-a', terminal('old-a', { 'herdr-workflows.run': first.id }, { state: 'finished' }));
+  core.records.set('old-b', terminal('old-b', { 'herdr-workflows.run': first.id }, { state: 'finished' }));
+  core.records.set('retry-retired', terminal('retry-retired', { 'herdr-workflows.run': first.id }, { state: 'finished' }));
+  core.records.set('live-a', terminal('live-a', { 'herdr-workflows.workflow': w.id, 'herdr-workflows.run': second.id }));
   const child = terminal('child', {}, { parent: 'live-a' }); core.records.set('child', child); setTerminals([child]);
-  core.records.set('unrelated', terminal('unrelated', { 'workflows.workflow': 'other' }));
+  core.records.set('unrelated', terminal('unrelated', { 'herdr-workflows.workflow': 'other' }));
   r.deleteWorkflow(w.id, cx); r.deleteWorkflow(w.id, cx);
   assert.ok(r.all().every(run => run.cancelled));
   assert.equal(r.get(second.id).steps[1].status, 'cancelled');
@@ -167,7 +167,7 @@ test('Delete retains the definition when cleanup fails and Retry delete finishes
   const core = fakeCore(); reset(core.handle); core.rejectKill(true); state.set(LIBRARY, [w]);
   const r = new Runner(), { cx, flush } = context(), run = r.start(w, agents);
   r.update(run.id, 'a', { status: 'running', terminal: 'a' });
-  core.records.set('a', terminal('a', { 'workflows.run': run.id }));
+  core.records.set('a', terminal('a', { 'herdr-workflows.run': run.id }));
   r.deleteWorkflow(w.id, cx); await flush();
   assert.equal(r.deletion(w.id).state, 'failed'); assert.match(r.deletion(w.id).error, /Retry delete/);
   assert.equal(state.get(LIBRARY)[0].id, w.id); assert.equal(core.records.size, 1);
@@ -195,7 +195,7 @@ test('Delete waits for an in-flight launch, removes its late agent and never sub
 test('Delete finds agents from pruned run history through the ownership index', async () => {
   const core = fakeCore(); reset(core.handle); state.set(LIBRARY, [w]);
   const r = new Runner(), { cx, flush } = context(), run = r.start(w, agents);
-  core.records.set('retained', terminal('retained', { 'workflows.run': run.id }, { state: 'finished' }));
+  core.records.set('retained', terminal('retained', { 'herdr-workflows.run': run.id }, { state: 'finished' }));
   state.set(RUNS, []); r.deleteWorkflow(w.id, cx); await flush();
   assert.equal(core.records.size, 0); assert.equal(r.deletion(w.id).state, 'complete');
 });
@@ -204,8 +204,8 @@ test('Delete fails safely for an offline machine and can resume with qualified r
   const core = fakeCore(); reset(core.handle); state.set(LIBRARY, [w]);
   const r = new Runner(), { cx, flush } = context(), run = r.start(w, agents);
   r.update(run.id, null, { machine: 'vps' }); r.update(run.id, 'a', { status: 'running', terminal: 'vps/t1' });
-  core.records.set('vps/t1', terminal('vps/t1', { 'workflows.run': run.id }));
-  core.records.set('t1', terminal('t1', { 'workflows.workflow': 'other' }));
+  core.records.set('vps/t1', terminal('vps/t1', { 'herdr-workflows.run': run.id }));
+  core.records.set('t1', terminal('t1', { 'herdr-workflows.workflow': 'other' }));
   r.deleteWorkflow(w.id, cx); await flush();
   assert.equal(r.deletion(w.id).state, 'failed'); assert.match(r.deletion(w.id).error, /offline/);
   assert.equal(core.calls.length, 0); assert.equal(state.get(LIBRARY).length, 1);
@@ -217,7 +217,7 @@ test('Delete refuses to remove a terminal whose ownership no longer matches', as
   const core = fakeCore(); reset(core.handle); state.set(LIBRARY, [w]);
   const r = new Runner(), { cx, flush } = context(), run = r.start(w, agents);
   r.update(run.id, 'a', { status: 'failed', terminal: 'someone-else' });
-  core.records.set('someone-else', terminal('someone-else', { 'workflows.workflow': 'other' }));
+  core.records.set('someone-else', terminal('someone-else', { 'herdr-workflows.workflow': 'other' }));
   r.deleteWorkflow(w.id, cx); await flush();
   assert.equal(r.deletion(w.id).state, 'failed'); assert.match(r.deletion(w.id).error, /left untouched/);
   assert.ok(core.records.has('someone-else')); assert.equal(core.calls.filter(c => ['kill', 'rm'].includes(c[1])).length, 0);

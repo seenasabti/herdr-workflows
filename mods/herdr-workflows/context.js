@@ -14,7 +14,7 @@ const runMode = step => step.upstream.length ? step.upstreamContext ?? "off" : "
 export const needsHandoff = (run, id) => run.steps.some(s => s.upstream.includes(id) && runMode(s) !== "off");
 export const needsSummary = (run, id) => run.steps.some(s => s.upstream.includes(id) && runMode(s) === "summary_files");
 const clip = (text, size) => text.length > size ? text.slice(0, Math.max(0, size - 40)) + "\n[Truncated; see the full handoff file.]" : text;
-const generated = path => path.startsWith(".herdr/workflows/") || path.includes("/.herdr/workflows/");
+const generated = path => [".herdr/workflows/", ".herdr/herdr-workflows/"].some(prefix => path.startsWith(prefix) || path.includes("/" + prefix));
 
 function statusPaths(text) {
   const records = text.split("\0"), paths = [];

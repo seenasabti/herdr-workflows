@@ -10,13 +10,15 @@ import { CONTEXT_OPTIONS, contextMode } from "./context.js";
 import { AutoDismissNotices } from "./notices.js";
 import { GraphHost, GraphState, MAXIMIZED } from "./hosting.js";
 import { normalizeWorkflowImport } from "./import.js";
+import { migrateLegacyState } from "./migration.js";
 
-const PRESENTATION = "workflows.presentation.v1";
-const SECTION_HEIGHT = "workflows.section-height.v1";
+const PRESENTATION = "herdr-workflows.presentation.v1";
+const SECTION_HEIGHT = "herdr-workflows.section-height.v1";
 const GRAPH_COMMANDS = ["graph-view", "list-view", "graph-fit", "graph-zoom-in", "graph-zoom-out", "maximize-graph", "restore-graph", "add-step", "independent-step", "move-up", "move-down", "undo"];
 
 export default class Workflows extends View {
   init(_props, cx) {
+    migrateLegacyState();
     this.host = new GraphHost(props()); this.graphState = new GraphState();
     this.runner = new Runner(); this.agents = []; this.mode = "edit";
     this.notices = new AutoDismissNotices();
@@ -116,8 +118,8 @@ export default class Workflows extends View {
           else if (command === "delete-current") this.deleteWorkflow(this.w.id, cx);
           else if (command === "new") this.newWorkflow();
           else if (command === "import" || command === "import-saved") {
-            const text = await readTextFile(`${appHome()}/workflows-import.json`);
-            if (!text) throw new Error("Place a workflow JSON at ~/.config/herdr-app/workflows-import.json first.");
+            const text = await readTextFile(`${appHome()}/herdr-workflows-import.json`);
+            if (!text) throw new Error("Place a workflow JSON at ~/.config/herdr-app/herdr-workflows-import.json first.");
             const w = normalizeWorkflowImport(JSON.parse(text), uid());
             if (this.runner.deletion(w.id)) w.id = uid();
             if (command === "import-saved") setShared(LIBRARY, [w, ...(shared(LIBRARY) ?? []).filter(x => x.id !== w.id)]);
@@ -663,7 +665,7 @@ export default class Workflows extends View {
     const modeButton = (id, text, glyph) => button(`mode-${id}`, text, () => { this.mode = id; this.error = null; this.menu = null; this.library = false; this.detailsScroll.scroll_to_item(0); }, { glyph, kind: "ghost", small: true })
       .flex_1().h(30).bg(this.mode === id ? t.surface : t.canvas).border_color(this.mode === id ? t.border : t.canvas)
       .text_color(this.mode === id ? t.foreground : t.muted).selected(this.mode === id);
-    return v_flex().id("workflows-root").size_full().min_w(0).min_h(0).rounded(10).border_1().border_color(t.border).bg(t.chrome).text_color(t.foreground).text_size(12)
+    return v_flex().id("herdr-workflows-root").size_full().min_w(0).min_h(0).rounded(10).border_1().border_color(t.border).bg(t.chrome).text_color(t.foreground).text_size(12)
       .track_focus(this.handle).on_size_change((size, cx) => {
         if (Math.abs(this.width - size.width) >= 1 || Math.abs(this.height - size.height) >= 1) { this.width = size.width; this.height = size.height; cx.notify(); }
       }).on_key_down((e, cx) => {
@@ -672,7 +674,7 @@ export default class Workflows extends View {
       })
       .child(h_flex().h(48).px(12).gap(8).items_center().flex_none()
         .child(div().size(26).flex_none().rounded(8).flex().items_center().justify_center().bg(tint(t.surface, t.accent, 0.13)).text_color(t.accent)
-          .child(svg("mods/workflows/workflow.svg").size(16)))
+          .child(svg("mods/herdr-workflows/workflow.svg").size(16)))
         .child(div().flex_1().font_semibold().text_size(13).child("Workflows"))
         .child(this.libraryMenu(cx))
         .when(this.mode === "edit" && Boolean(this.removed || this.reorderUndo), el => el.child(button("undo", "", () => { if (this.reorderUndo) this.undoReorder(); else this.undoRemove(); }, { glyph: "undo", small: true, kind: "ghost", hint: this.reorderUndo ? "Undo step move" : "Undo step removal" })))

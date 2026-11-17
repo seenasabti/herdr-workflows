@@ -5,14 +5,14 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
 const stub = new URL('./herdr-stub.js', import.meta.url).href;
-const modules = ['pastel-agents', 'pastel-pane', 'workflows-tabs'].map(name => new URL(`../mods/${name}/colors.js`, import.meta.url).href);
+const modules = ['herdr-workflows-agents', 'herdr-workflows-pane', 'herdr-workflows-tabs'].map(name => new URL(`../mods/${name}/colors.js`, import.meta.url).href);
 registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'herdr') return { url: stub, shortCircuit: true };
   return next(specifier, context);
 } });
 const { state, reset } = await import('./herdr-stub.js');
 const copies = await Promise.all(modules.map(url => import(url)));
-const key = 'pastel.agent-colors.catppuccin.v1';
+const key = 'herdr-workflows.agent-colors.catppuccin.v1';
 const base = ['#b4befe', '#fab387', '#a6e3a1', '#89b4fa', '#f9e2af', '#f38ba8'];
 const dark = { chrome: '#171a21', foreground: '#ffffff', muted: '#aaaaaa' };
 const light = { chrome: '#f7f8fa', foreground: '#171a21', muted: '#666666' };

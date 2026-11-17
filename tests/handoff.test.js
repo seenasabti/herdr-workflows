@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handoffTag, inlineHandoffInstruction, extractHandoff } from '../mods/workflows/handoff.js';
+import { handoffTag, inlineHandoffInstruction, extractHandoff } from '../mods/herdr-workflows/handoff.js';
 
 test('handoff framing is scoped to the run, step, attempt and completion phase', () => {
   const run = { id: 'run' }, step = { id: 'a', attempt: 0 }, tag = handoffTag(run, step, 'complete');

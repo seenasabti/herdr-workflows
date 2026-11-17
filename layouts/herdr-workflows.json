@@ -44,7 +44,7 @@
                   "id": "agents",
                   "type": "block",
                   "content": {
-                    "mod": "pastel-agents"
+                    "mod": "herdr-workflows-agents"
                   },
                   "size": {
                     "weight": 1
@@ -83,7 +83,7 @@
               "id": "tabs",
               "type": "block",
               "content": {
-                "mod": "workflows-tabs"
+                "mod": "herdr-workflows-tabs"
               },
               "size": {
                 "px": 42
@@ -95,7 +95,7 @@
               "type": "row",
               "children": [
                 {
-                  "id": "workflow-workspace",
+                  "id": "herdr-workflows-workspace",
                   "type": "stack",
                   "active": "main",
                   "children": [
@@ -107,7 +107,7 @@
                         "pane": {
                           "header": {
                             "content": {
-                              "mod": "pastel-pane"
+                              "mod": "herdr-workflows-pane"
                             },
                             "reveal": "always",
                             "height": 30,
@@ -129,10 +129,10 @@
                       }
                     },
                     {
-                      "id": "workflow-maximized",
+                      "id": "herdr-workflows-maximized",
                       "type": "block",
                       "content": {
-                        "mod": "workflows",
+                        "mod": "herdr-workflows",
                         "props": {
                           "workflowGraph": true,
                           "maximized": true
@@ -164,10 +164,10 @@
                           }
                         },
                         {
-                          "id": "workflows",
+                          "id": "herdr-workflows",
                           "type": "block",
                           "content": {
-                            "mod": "workflows"
+                            "mod": "herdr-workflows"
                           }
                         }
                       ],
@@ -230,5 +230,5 @@
     12,
     16
   ],
-  "preview": "layouts/workflows-desktop.svg"
+  "preview": "layouts/herdr-workflows.svg"
 }

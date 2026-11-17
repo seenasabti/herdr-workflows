@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tabRelease } from '../mods/workflows-tabs/tab-drag.js';
+import { tabRelease } from '../mods/herdr-workflows-tabs/tab-drag.js';
 
 const space = (ids, id = 'space') => ({ id, tabs: ids.map(id => ({ id })) });
 const at = (tab, space = 'space') => ({ tab, space });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AutoDismissNotices } from '../mods/workflows/notices.js';
+import { AutoDismissNotices } from '../mods/herdr-workflows/notices.js';
 
 function setup() {
   const timers = [], notices = new AutoDismissNotices();

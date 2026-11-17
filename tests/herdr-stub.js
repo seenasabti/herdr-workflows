@@ -2,7 +2,7 @@ export const state = new Map();
 export const files = new Map();
 export const uiActions = [];
 export let handler = async () => { throw new Error('Unexpected exec'); };
-const defaultLayout = () => ({ id: 'panel', hidden: false, children: [{ id: 'panel-body', active: 'workflows' }] });
+const defaultLayout = () => ({ id: 'panel', hidden: false, children: [{ id: 'panel-body', active: 'herdr-workflows' }] });
 let terminalSnapshot = [], machineSnapshot = [{ name: null, layout: 'ready' }], layoutSnapshot = defaultLayout();
 export function reset(h) { state.clear(); files.clear(); uiActions.length = 0; handler = h; terminalSnapshot = []; machineSnapshot = [{ name: null, layout: 'ready' }]; layoutSnapshot = defaultLayout(); }
 export function setTerminals(value) { terminalSnapshot = value; }

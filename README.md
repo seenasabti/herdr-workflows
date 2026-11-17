@@ -1,4 +1,4 @@
-# Workflows for Herdr Desktop
+# herdr-workflows
 
 Build reusable agent workflows in a native panel beside **Files** and **Changes**.
 
@@ -19,12 +19,16 @@ Then validate and select the layout:
 
 ```sh
 herdr_home="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
-herdr-app check "$herdr_home/mods/workflows"
-herdr-app check "$herdr_home/mods/workflows-tabs"
-herdr-app check "$herdr_home/mods/pastel-agents"
-herdr-app check "$herdr_home/mods/pastel-pane"
-herdr-app do layout.switch '{"name":"workflows-desktop"}'
+herdr-app check "$herdr_home/mods/herdr-workflows"
+herdr-app check "$herdr_home/mods/herdr-workflows-tabs"
+herdr-app check "$herdr_home/mods/herdr-workflows-agents"
+herdr-app check "$herdr_home/mods/herdr-workflows-pane"
+herdr-app do layout.switch '{"name":"herdr-workflows"}'
 ```
+
+The repository and local checkout are named `herdr-workflows`. The layout and primary mod use that exact name; supporting mods use the `herdr-workflows-` prefix. Mod commands use `herdr-workflows.<command>`, and workflow imports use `herdr-workflows-import.json` in the Herdr app home.
+
+When upgrading from the old names, finish or cancel active runs first. Copy per-mod `data/workflows-tabs/` to `data/herdr-workflows-tabs/` and `data/pastel-agents/` to `data/herdr-workflows-agents/` before switching layouts to preserve panel choices and agent timestamps. Saved workflows, drafts, run history and editor preferences migrate automatically. After switching successfully, remove the old `workflows-desktop` layout and the old `workflows`, `workflows-tabs`, `pastel-agents` and `pastel-pane` mod folders. Historical run labels and report paths remain readable for retries and cleanup; new reports go into `data/herdr-workflows/`.
 
 ## Use
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validate, ordered, ready, completed, argvFor, isChain, reorderSteps } from '../mods/workflows/graph.js';
+import { validate, ordered, ready, completed, argvFor, isChain, reorderSteps } from '../mods/herdr-workflows/graph.js';
 const s = (id, upstream = [], status = 'queued') => ({ id, name: id, prompt: 'Prompt ' + id, agent: 'codex', model: '', timeout: 30, upstream, status });
 
 test('branches and joins wait for every parent and launch one step at a time', () => {

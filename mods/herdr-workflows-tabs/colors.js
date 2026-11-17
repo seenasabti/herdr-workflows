@@ -2,7 +2,7 @@
 // Mirrored in each mod because Herdr confines imports to the mod folder.
 import { shared, setShared } from "herdr";
 
-const COLOR_KEY = "pastel.agent-colors.catppuccin.v1";
+const COLOR_KEY = "herdr-workflows.agent-colors.catppuccin.v1";
 // Exact accents from ~/.oh-my-zsh/custom/themes/catppuccin.zsh-theme:
 // lavender (time), peach (directory), green (AWS), blue (Docker),
 // yellow (Git), and pink (username).
@@ -32,7 +32,8 @@ function reusedColor(address) {
 // Persist by full terminal address: sorting, focusing, renaming, and reloads
 // keep an agent's color. All mods consult the same map, including sub-agents.
 function colorFor(address) {
-  const stored = shared(COLOR_KEY);
+  const current = shared(COLOR_KEY), stored = current ?? shared("pastel.agent-colors.catppuccin.v1");
+  if (current == null && stored && typeof stored === "object" && !Array.isArray(stored)) setShared(COLOR_KEY, stored);
   const colors = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
   if (rgb(colors[address])) return colors[address];
   const used = new Set(Object.values(colors).filter(color => typeof color === "string").map(color => color.toLowerCase()));

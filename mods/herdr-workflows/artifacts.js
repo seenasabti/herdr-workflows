@@ -1,19 +1,24 @@
 import { exec, shared, setShared, appHome } from "herdr";
 
-export const OWNERSHIP = "workflows.ownership.v1";
-export const ARTIFACT_WRITES = "workflows.artifact-writes.v1";
-const DELETIONS = "workflows.deletions.v1";
+export const OWNERSHIP = "herdr-workflows.ownership.v1";
+export const ARTIFACT_WRITES = "herdr-workflows.artifact-writes.v1";
+const DELETIONS = "herdr-workflows.deletions.v1";
 function slug(value) {
   let hash = 2166136261;
   for (const c of String(value)) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
   return String(value).replace(/[^a-z0-9_-]/gi, "-").slice(0, 32) + "-" + (hash >>> 0).toString(36);
 }
-export const newArtifactStore = () => ({ kind: "appdata", folder: appHome(), machine: null });
+export const newArtifactStore = () => ({ kind: "appdata", folder: appHome(), machine: null, namespace: "herdr-workflows" });
 export const storeFor = run => run.artifactStore ?? { kind: "worktree", folder: run.folder, machine: run.machine ?? null };
-export const runDirectory = (id, kind = "worktree") => `${kind === "appdata" ? "data/workflows" : ".herdr/workflows"}/${slug(id)}`;
-export const stepDirectory = (run, step) => `${runDirectory(run.id, storeFor(run).kind)}/${slug(step.id)}`;
+// An absent namespace belongs to a pre-rename run. Keep its exact paths usable
+// for retries and cleanup; newly created stores always use the package name.
+export const runDirectory = (id, kind = "worktree", namespace = "workflows") => {
+  if (!["workflows", "herdr-workflows"].includes(namespace)) throw new Error("Unknown workflow notes namespace.");
+  return `${kind === "appdata" ? "data" : ".herdr"}/${namespace}/${slug(id)}`;
+};
+export const stepDirectory = (run, step) => `${runDirectory(run.id, storeFor(run).kind, storeFor(run).namespace)}/${slug(step.id)}`;
 export const artifactPath = (run, relative) => {
-  const store = storeFor(run), prefix = runDirectory(run.id, store.kind) + "/";
+  const store = storeFor(run), prefix = runDirectory(run.id, store.kind, store.namespace) + "/";
   if (typeof relative !== "string" || !relative.startsWith(prefix) || relative.slice(prefix.length).split("/").some(part => !part || part === "." || part === "..")) throw new Error("Report path is outside this run’s owned notes directory.");
   return `${store.folder.replace(/[\\/]$/, "")}/${relative}`;
 };
@@ -33,8 +38,9 @@ export function artifactLocations(previous = [], records = []) {
     const kind = r.kind ?? r.artifactStore?.kind ?? "worktree";
     const folder = r.kind ? r.folder : r.artifactStore?.folder ?? r.folder;
     if (typeof id !== "string" || !id || typeof folder !== "string" || !folder) continue;
-    const location = { run: id, kind, machine: kind === "appdata" ? null : r.machine ?? null, folder, relative: runDirectory(id, kind) };
-    const key = JSON.stringify([location.kind, location.machine, location.folder, id]);
+    const namespace = r.namespace ?? r.artifactStore?.namespace ?? "workflows";
+    const location = { run: id, kind, namespace, machine: kind === "appdata" ? null : r.machine ?? null, folder, relative: runDirectory(id, kind, namespace) };
+    const key = JSON.stringify([location.kind, location.namespace, location.machine, location.folder, id]);
     result.set(key, { ...location, ...(!result.has(key) && r.cleaned ? { cleaned: true, removed: r.removed ?? 0 } : result.get(key)?.cleaned ? { cleaned: true, removed: result.get(key).removed } : {}) });
   }
   return [...result.values()];
@@ -69,7 +75,13 @@ worktree=$1
 relative=$2
 preserve_dirs=$3
 kind=$4
-case "$kind" in appdata) prefix=data/workflows; first=data;; worktree) prefix=.herdr/workflows; first=.herdr;; *) echo 'Invalid workflow storage kind' >&2; exit 2;; esac
+case "$kind:$relative" in
+  appdata:data/herdr-workflows/*) prefix=data/herdr-workflows; first=data;;
+  appdata:data/workflows/*) prefix=data/workflows; first=data;;
+  worktree:.herdr/herdr-workflows/*) prefix=.herdr/herdr-workflows; first=.herdr;;
+  worktree:.herdr/workflows/*) prefix=.herdr/workflows; first=.herdr;;
+  *) echo 'Invalid workflow storage kind or directory' >&2; exit 2;;
+esac
 case "$relative" in "$prefix"/*) ;; *) echo 'Invalid workflow notes directory' >&2; exit 2;; esac
 run_name=\${relative#"$prefix"/}
 case "$run_name" in ''|*/*|*[!a-zA-Z0-9_-]*) echo 'Invalid workflow run directory' >&2; exit 2;; esac
@@ -132,7 +144,7 @@ export async function removeArtifactNotes(location, preserveDirectories = false)
   if (typeof location.run !== "string" || !location.run || typeof location.folder !== "string" || !/^(\/|[a-zA-Z]:[\\/]|\\\\)/.test(location.folder)) throw new Error("The workflow notes worktree is not an absolute path.");
   const kind = location.kind ?? "worktree";
   if (!["appdata", "worktree"].includes(kind)) throw new Error("Unknown workflow notes storage kind.");
-  const result = await exec("sh", ["-c", REMOVE_NOTES, "workflows-note-cleanup", location.folder, runDirectory(location.run, kind), preserveDirectories ? "1" : "0", kind], { on: kind === "appdata" ? null : location.machine ?? null, timeout: 10000 });
+  const result = await exec("sh", ["-c", REMOVE_NOTES, "herdr-workflows-note-cleanup", location.folder, runDirectory(location.run, kind, location.namespace), preserveDirectories ? "1" : "0", kind], { on: kind === "appdata" ? null : location.machine ?? null, timeout: 10000 });
   if (result.code !== 0) throw new Error(result.stderr || `Could not remove workflow notes in ${location.folder}.`);
   return JSON.parse(result.stdout.trim());
 }

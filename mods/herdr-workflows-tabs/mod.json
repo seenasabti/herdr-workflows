@@ -1,8 +1,8 @@
 {
   "place": "none",
-  "title": "Pane header",
+  "title": "Tabs",
   "cloned_from": {
-    "name": "pane",
+    "name": "tabs",
     "version": "0.1.16"
   }
 }

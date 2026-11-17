@@ -6,7 +6,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { reset, setTerminals } = await import('./herdr-stub.js');
-const { Runner } = await import('../mods/workflows/runner.js');
+const { Runner } = await import('../mods/herdr-workflows/runner.js');
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'], modelFlag: '--model' }];
 const definition = { id: 'cancel-workflow', name: 'Cancel check', steps: ['a', 'b'].map((id, i) => ({ id, name: id, agent: 'codex', model: '', prompt: `TASK ${id}`, upstream: i ? ['a'] : [], upstreamContext: 'off', timeout: 30 })) };
 const result = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
@@ -47,7 +47,7 @@ function started(api, extra = {}) {
   reset(api.handle);
   const runner = new Runner(), run = runner.start(definition, agents), ctx = context();
   runner.update(run.id, 'a', { status: 'running', terminal: 'root', launched: Date.now(), submittedTurn: 1, ...extra });
-  api.records.set('root', { address: 'root', state: 'live', labels: { 'workflows.run': run.id }, created_ms: 1 });
+  api.records.set('root', { address: 'root', state: 'live', labels: { 'herdr-workflows.run': run.id }, created_ms: 1 });
   return { runner, run, ...ctx };
 }
 const child = (address, parent, created_ms = 2) => ({ address, parent, state: 'live', created_ms });
@@ -113,7 +113,7 @@ test('failed descendant shutdown prevents Retry and preserves targets for anothe
 
 test('a reassigned root is left untouched along with its descendants', async () => {
   const api = core(), { runner, run, cx, flush } = started(api, { status: 'failed' });
-  api.records.get('root').labels['workflows.run'] = 'other-run'; api.records.set('child', child('child', 'root'));
+  api.records.get('root').labels['herdr-workflows.run'] = 'other-run'; api.records.set('child', child('child', 'root'));
   runner.retry(run.id, 'a', cx); await flush();
   assert.equal(api.calls.filter(c => c.args[0] === 'kill').length, 0);
   assert.equal(runner.get(run.id).steps[0].attempt, 0); assert.match(runner.get(run.id).steps[0].detail, /no longer belongs/);

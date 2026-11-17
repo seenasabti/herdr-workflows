@@ -4,10 +4,11 @@ import { catalogModels, configuredModel } from "./execution.js";
 import { CHECKPOINT_GRACE, newCheckpoint, captureProgress, saveCheckpoint, handoffPrompt, readHandoff, retryPrompt } from "./checkpoint.js";
 import { contextMode, needsHandoff, snapshotWorktree, handoffInstruction, collectStepHandoff, fallbackHandoff, formatHandoff, withUpstreamContext } from "./context.js";
 import { OWNERSHIP, newArtifactStore, rememberArtifacts, artifactLocations, pendingArtifactWrites, removeArtifactNotes } from "./artifacts.js";
+import { labelKeys, workflowLabel } from "./identity.js";
 
-export const RUNS = "workflows.runs.v1";
-export const CAPS = "workflows.agents.v1";
-export const LIBRARY = "workflows.library.v1", DRAFT = "workflows.draft.v1", DELETIONS = "workflows.deletions.v1";
+export const RUNS = "herdr-workflows.runs.v1";
+export const CAPS = "herdr-workflows.agents.v1";
+export const LIBRARY = "herdr-workflows.library.v1", DRAFT = "herdr-workflows.draft.v1", DELETIONS = "herdr-workflows.deletions.v1";
 const message = e => String(e?.message ?? e);
 const absent = e => /not_found|not found|no such terminal/i.test(message(e));
 async function json(command, args, timeout = 35000, options = {}) {
@@ -168,7 +169,7 @@ export class Runner {
         this.update(id, sid, { tab: tab.tab, terminal: tab.terminal, launchUnresolved: false });
         if (this.get(id)?.steps.find(s => s.id === sid)?.status === "timing_out") { this.stopTimedOut(id, sid, cx); return; }
         // Label the exact attempt before submitting; assists inspection and duplicate diagnosis.
-        await json("hc", ["label", tab.terminal, `workflows.workflow=${r.workflow}`, `workflows.run=${id}`, `workflows.step=${sid}`, `workflows.attempt=${s.attempt}`]);
+        await json("hc", ["label", tab.terminal, `herdr-workflows.workflow=${r.workflow}`, `herdr-workflows.run=${id}`, `herdr-workflows.step=${sid}`, `herdr-workflows.attempt=${s.attempt}`]);
         this.update(id, sid, { launchPending: false });
         if (!this.get(id) || this.get(id).cancelled) { this.cancel(id, cx); return; }
         this.update(id, sid, { detail: "Waiting for the fresh CLI’s first ready status…" });
@@ -319,7 +320,7 @@ export class Runner {
         const results = await Promise.allSettled([...targets].map(async address => {
           let terminal;
           try { terminal = await json("hc", ["get", address], 3000); } catch (e) { if (absent(e)) return; throw e; }
-          if (address === step.terminal && terminal.labels?.["workflows.run"] && terminal.labels["workflows.run"] !== id) throw new Error(`Agent ${address} no longer belongs to this run; it was left untouched.`);
+          if (address === step.terminal && workflowLabel(terminal.labels, "run") && workflowLabel(terminal.labels, "run") !== id) throw new Error(`Agent ${address} no longer belongs to this run; it was left untouched.`);
           if (terminal.state !== "finished") { try { await json("hc", ["kill", address], 6000); } catch (e) { if (!absent(e) && !/finished/i.test(message(e))) throw e; } }
           try { const stopped = await json("hc", ["get", address], 3000); if (stopped.state !== "finished") throw new Error(`Agent ${address} is still live.`); } catch (e) { if (!absent(e)) throw e; }
         }));
@@ -391,10 +392,10 @@ export class Runner {
     if (!targets.has(root)) targets.set(root, { address: root });
     const owned = terminal => {
       const labels = terminal.labels ?? {};
-      if (labels["workflows.run"] && labels["workflows.run"] !== run.id
-          || labels["workflows.workflow"] && labels["workflows.workflow"] !== run.workflow
-          || labels["workflows.step"] && labels["workflows.step"] !== step.id
-          || labels["workflows.attempt"] != null && String(labels["workflows.attempt"]) !== String(step.attempt)) {
+      if (workflowLabel(labels, "run") && workflowLabel(labels, "run") !== run.id
+          || workflowLabel(labels, "workflow") && workflowLabel(labels, "workflow") !== run.workflow
+          || workflowLabel(labels, "step") && workflowLabel(labels, "step") !== step.id
+          || workflowLabel(labels, "attempt") != null && String(workflowLabel(labels, "attempt")) !== String(step.attempt)) {
         throw new Error(`Agent ${terminal.address ?? root} no longer belongs to this attempt; it was left untouched.`);
       }
     };
@@ -482,7 +483,7 @@ export class Runner {
         }
         // Filter on Core labels, rather than names: also finds retired retry attempts
         // and agents from older runs no longer present in the displayed history.
-        for (const [label, value] of [["workflows.workflow", id], ...runIds.map(rid => ["workflows.run", rid])]) {
+        for (const [label, value] of [...labelKeys("workflow").map(key => [key, id]), ...runIds.flatMap(rid => labelKeys("run").map(key => [key, rid]))]) {
           const list = await json("hc", ["ls", "--all", "--label", `${label}=${value}`]);
           if (!Array.isArray(list?.terminals)) throw new Error("Core did not return its agent list. Reconnect the machine and retry deletion.");
           for (const t of list.terminals) targets[t.address] = { ...targets[t.address], address: t.address, removed: false };
@@ -501,12 +502,12 @@ export class Runner {
           let t;
           try { t = await json("hc", ["get", target.address]); } catch (e) { if (!absent(e)) throw e; target.removed = true; continue; }
           const labels = t.labels ?? {};
-          const owned = labels["workflows.workflow"] === id || runIds.includes(labels["workflows.run"]);
-          const adopted = !labels["workflows.workflow"] && !labels["workflows.run"] && target.tab && target.space && labels["herdr.tab"] === target.tab.split("/").pop() && labels["herdr.space"] === target.space.split("/").pop();
+          const owned = workflowLabel(labels, "workflow") === id || runIds.includes(workflowLabel(labels, "run"));
+          const adopted = !workflowLabel(labels, "workflow") && !workflowLabel(labels, "run") && target.tab && target.space && labels["herdr.tab"] === target.tab.split("/").pop() && labels["herdr.space"] === target.space.split("/").pop();
           const child = target.parent && targets[target.parent] && t.parent === target.parent && target.created === t.created_ms;
           if (!owned && !adopted && !child) throw new Error(`Agent ${target.address} no longer belongs to this workflow. It was left untouched; inspect its tab before retrying deletion.`);
-          if (labels["workflows.workflow"] === id && labels["workflows.run"] && t.cwd) {
-            const run = labels["workflows.run"], machine = target.address.includes("/") ? target.address.slice(0, target.address.lastIndexOf("/")) : null;
+          if (workflowLabel(labels, "workflow") === id && workflowLabel(labels, "run") && t.cwd) {
+            const run = workflowLabel(labels, "run"), machine = target.address.includes("/") ? target.address.slice(0, target.address.lastIndexOf("/")) : null;
             if (!runIds.includes(run)) runIds.push(run);
             if (!artifactRoots.some(root => root.run === run)) artifactRoots = artifactLocations(artifactRoots, [{ id: run, machine, folder: t.cwd }]);
             this.updateDeletion(id, { artifactRoots, runIds });

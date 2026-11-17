@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { restoreRemovedStep, validate } from '../mods/workflows/graph.js';
+import { restoreRemovedStep, validate } from '../mods/herdr-workflows/graph.js';
 
 const step = (id, upstream = []) => ({ id, name: id, prompt: `Task ${id}`, agent: 'codex', model: '', timeout: 30, upstream });
 function remove(steps, id) {

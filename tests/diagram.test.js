@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutGraph, graphCamera, zoomCamera, revealNode } from '../mods/workflows/diagram.js';
+import { layoutGraph, graphCamera, zoomCamera, revealNode } from '../mods/herdr-workflows/diagram.js';
 
 const step = (id, upstream = []) => ({ id, upstream, name: id, prompt: `Task ${id}`, agent: 'codex' });
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} ≈ ${b}`);

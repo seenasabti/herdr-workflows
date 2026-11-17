@@ -11,9 +11,9 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { reset, state } = await import('./herdr-stub.js');
-const { Runner, RUNS, LIBRARY } = await import('../mods/workflows/runner.js');
-const { saveCheckpoint } = await import('../mods/workflows/checkpoint.js');
-const { runDirectory, stepDirectory, artifactPath, removeArtifactNotes, artifactLocations, withArtifactWrite, ARTIFACT_WRITES, OWNERSHIP } = await import('../mods/workflows/artifacts.js');
+const { Runner, RUNS, LIBRARY } = await import('../mods/herdr-workflows/runner.js');
+const { saveCheckpoint } = await import('../mods/herdr-workflows/checkpoint.js');
+const { runDirectory, stepDirectory, artifactPath, removeArtifactNotes, artifactLocations, withArtifactWrite, ARTIFACT_WRITES, OWNERSHIP } = await import('../mods/herdr-workflows/artifacts.js');
 const execute = promisify(execFile), result = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
 const exists = async path => { try { await lstat(path); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
 async function realExec(cmd, args, options) {
@@ -67,12 +67,12 @@ test('cleanup prunes only empty generated folders and can retain a directory use
 });
 
 test('cleanup refuses symlinked .herdr, workflow, run and step directories without deleting their targets', async t => {
-  for (const kind of ['herdr', 'workflows', 'run', 'step']) {
+  for (const kind of ['herdr', 'herdr-workflows', 'run', 'step']) {
     const { folder, run, dir, location } = await fixture(t); reset(realExec);
     const external = await mkdtemp(join(tmpdir(), 'workflow-outside-')); t.after(() => rm(external, { recursive: true, force: true }));
     let replaced;
     if (kind === 'herdr') replaced = join(folder, '.herdr');
-    if (kind === 'workflows') replaced = join(folder, '.herdr/workflows');
+    if (kind === 'herdr-workflows') replaced = join(folder, '.herdr/workflows');
     if (kind === 'run') replaced = join(folder, runDirectory(run.id));
     if (kind === 'step') replaced = dir;
     await rm(replaced, { recursive: true }); await symlink(external, replaced);
@@ -106,7 +106,7 @@ test('deletion removes notes for pruned runs and retries cleanup failures withou
   fail = false; r.deleteWorkflow(workflow.id, ctx.cx); await ctx.flush();
   assert.equal(r.deletion(workflow.id).state, 'complete'); assert.equal(r.deletion(workflow.id).notesRemoved, 4);
   assert.deepEqual(state.get(LIBRARY), []); assert.equal(state.get(OWNERSHIP)[workflow.id], undefined);
-  assert.equal(cleanups.at(-1).args[3], '/app/herdr'); assert.equal(cleanups.at(-1).args[4], runDirectory(run.id, 'appdata'));
+  assert.equal(cleanups.at(-1).args[3], '/app/herdr'); assert.equal(cleanups.at(-1).args[4], runDirectory(run.id, 'appdata', 'herdr-workflows'));
 });
 
 test('deletion waits for an in-flight write and tombstones prevent notes being recreated afterward', async () => {
@@ -142,7 +142,7 @@ test('legacy worktree locations can be recovered from an owned agent before its 
   reset(async (cmd, args) => {
     if (cmd === 'sh') { cleaned.push(args[3]); return result({ removed: 2 }); }
     if (args[0] === 'ls') return result({ terminals: [{ address: 'legacy' }] });
-    if (args[0] === 'get') return result({ address: 'legacy', state: 'finished', cwd: '/legacy worktree', labels: { 'workflows.workflow': workflow.id, 'workflows.run': 'legacy-run' } });
+    if (args[0] === 'get') return result({ address: 'legacy', state: 'finished', cwd: '/legacy worktree', labels: { 'herdr-workflows.workflow': workflow.id, 'herdr-workflows.run': 'legacy-run' } });
     if (args[0] === 'rm') return result(null);
     assert.fail('Unexpected command');
   });
@@ -171,7 +171,7 @@ test('app-data writers stay local for remote workflows and reject paths outside 
   const r = new Runner(), run = r.start(workflow, agents); run.machine = 'remote';
   const relative = stepDirectory(run, { id: 'a' }) + '/attempt-1.md';
   await saveCheckpoint(run, { relative, text: 'handoff' });
-  assert.match(writes[0][2], /\/app\/herdr\/data\/workflows\//); assert.doesNotMatch(writes[0][2], /'--on'/);
+  assert.match(writes[0][2], /\/app\/herdr\/data\/herdr-workflows\//); assert.doesNotMatch(writes[0][2], /'--on'/);
   await assert.rejects(saveCheckpoint(run, { relative: runDirectory(run.id, 'appdata') + '/../project.md', text: 'unsafe' }), /outside this run/);
   assert.equal(writes.length, 1);
 });

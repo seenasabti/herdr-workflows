@@ -2,9 +2,9 @@ import { shared, setShared, openOverlay, closeOverlay, run, layout } from "herdr
 import { copy, uid } from "./graph.js";
 import { DRAFT } from "./runner.js";
 
-export const HOST = "workflows.panel-host.v1", EDITOR = "workflows.graph-editor.v1", CAMERA = "workflows.graph-camera.v1";
-export const MAXIMIZED = "workflows.graph-maximized.v1";
-const WORKSPACE = "workflow-workspace", GRAPH = "workflow-maximized";
+export const HOST = "herdr-workflows.panel-host.v1", EDITOR = "herdr-workflows.graph-editor.v1", CAMERA = "herdr-workflows.graph-camera.v1";
+export const MAXIMIZED = "herdr-workflows.graph-maximized.v1";
+const WORKSPACE = "herdr-workflows-workspace", GRAPH = "herdr-workflows-maximized";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -50,7 +50,7 @@ export class GraphHost {
     if (this.floating && host?.token !== this.token) return;
     setShared(MAXIMIZED, false);
     if (this.canMaximize()) run("layout.select", { stack: WORKSPACE, child: "main" });
-    const overlay = openOverlay({ mod: "workflows", kind: "window", key: "workflows-graph", frame: "none",
+    const overlay = openOverlay({ mod: "herdr-workflows", kind: "window", key: "herdr-workflows-graph", frame: "none",
       width: Math.max(520, Math.min(800, width)), height: 0.64, props: { workflowGraph: true } });
     setShared(HOST, { mode: "floating", overlay, lease: Date.now() });
     if (host?.overlay) closeOverlay(host.overlay);
@@ -66,7 +66,7 @@ export class GraphHost {
     setShared(HOST, null);
     if (host?.overlay) closeOverlay(host.overlay);
     if (showPanel) {
-      run("layout.select", { stack: "panel-body", child: "workflows" });
+      run("layout.select", { stack: "panel-body", child: "herdr-workflows" });
       run("layout.show", { id: "panel" });
     }
   }
@@ -78,7 +78,7 @@ export class GraphHost {
     }
     if (!this.floating || shared(HOST)?.token !== this.token) return false;
     const root = layout(), panel = find(root, "panel"), body = find(root, "panel-body");
-    if (panel && !panel.hidden && body?.active === "workflows") return false;
+    if (panel && !panel.hidden && body?.active === "herdr-workflows") return false;
     this.dockBack(false);
     return true;
   }

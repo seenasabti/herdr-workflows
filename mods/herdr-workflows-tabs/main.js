@@ -36,6 +36,9 @@ export default class Tabs extends View {
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
+    let renamed = false;
+    for (const id of Object.keys(this.panels)) if (this.panels[id] === "workflows") { this.panels[id] = "herdr-workflows"; renamed = true; }
+    if (renamed) localStorage.setItem("panels", JSON.stringify(this.panels));
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
   }
 
@@ -136,9 +139,9 @@ export default class Tabs extends View {
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
-    const enabled = [...new Set([...(shared("workspace.panels") ?? ["files", "changes"]), "workflows"])];
+    const enabled = [...new Set([...(shared("workspace.panels") ?? ["files", "changes"]), "herdr-workflows"])];
     this.syncPanel(space, panel, body, enabled);
-    syncWorkflowPanel(panel, body, find(root, "workflow-workspace"));
+    syncWorkflowPanel(panel, body, find(root, "herdr-workflows-workspace"));
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
       return h_flex().id(`panel-${id}`).h(26).px(8).gap(5).flex_none().items_center().rounded(6)
@@ -160,7 +163,7 @@ export default class Tabs extends View {
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
-      .child(panelButton("workflows", "Workflows", "mods/workflows/workflow.svg"))
+      .child(panelButton("herdr-workflows", "Workflows", "mods/herdr-workflows/workflow.svg"))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));

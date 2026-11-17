@@ -1,9 +1,9 @@
 {
   "date": "2026-11-16",
-  "layout": "workflows-desktop",
+  "layout": "herdr-workflows",
   "mods": [
-    "workflows",
-    "workflows-tabs"
+    "herdr-workflows",
+    "herdr-workflows-tabs"
   ],
   "herdr_check": "passed for both source and installed mods",
   "automated_tests": {
@@ -809,5 +809,39 @@
       "Other agent CLIs.",
       "Physical tab-drag gestures (identity transitions covered by automated tests)."
     ]
+  },
+  "project_naming_1_11_0": {
+    "date": "2026-11-16",
+    "scope": "Consistent project, checkout, layout file, mod folders, commands, imports and storage namespaces; original UI display labels retained.",
+    "repository": "https://github.com/seenasabti/herdr-workflows",
+    "checkout": "~/Documents/herdr-workflows",
+    "layout": "herdr-workflows",
+    "mods": [
+      "herdr-workflows",
+      "herdr-workflows-tabs",
+      "herdr-workflows-agents",
+      "herdr-workflows-pane"
+    ],
+    "display_labels": [
+      "Workflows",
+      "Tabs",
+      "Agents",
+      "Pane header"
+    ],
+    "automated_tests": {
+      "passed": 125,
+      "failed": 0
+    },
+    "native_checks": "All four renamed source and installed mods passed; installed mods rechecked after restoring original UI labels.",
+    "migration_verified": [
+      "Workflow draft, library, run history, ownership, deletions and editor preferences preserved.",
+      "Existing agent colors preserved.",
+      "Panel width and selected panel preserved.",
+      "Old installed mod and layout folders retired to a backup.",
+      "Legacy ownership labels and report paths remain readable for retries and cleanup."
+    ],
+    "command_smoke": "herdr-workflows.editor accepted by the installed runtime.",
+    "runtime_errors": [],
+    "historical_evidence": "Earlier entries retain names and paths that existed when those checks were performed."
   }
 }

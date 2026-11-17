@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { catalogModels, configuredModel, executionOptions, applyExecutionArgs } from '../mods/workflows/execution.js';
-import { argvFor, validate } from '../mods/workflows/graph.js';
+import { catalogModels, configuredModel, executionOptions, applyExecutionArgs } from '../mods/herdr-workflows/execution.js';
+import { argvFor, validate } from '../mods/herdr-workflows/graph.js';
 
 const models = catalogModels({ models: [
   { slug: 'deep', display_name: 'Deep model', visibility: 'list', supported_reasoning_levels: [{ effort: 'low', description: 'Lighter reasoning' }, { effort: 'high' }, { effort: 'ultra' }], service_tiers: [{ id: 'priority', name: 'Fast', description: 'Faster processing' }] },

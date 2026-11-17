@@ -6,8 +6,8 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { reset, files } = await import('./herdr-stub.js');
-const { Runner } = await import('../mods/workflows/runner.js');
-const { CHECKPOINT_GRACE } = await import('../mods/workflows/checkpoint.js');
+const { Runner } = await import('../mods/herdr-workflows/runner.js');
+const { CHECKPOINT_GRACE } = await import('../mods/herdr-workflows/checkpoint.js');
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'], modelFlag: '--model' }];
 const workflow = { id: 'timeout-workflow', name: 'Timeout check', steps: ['a', 'b'].map((id, i) => ({ id, name: id, agent: 'codex', model: 'test-model', prompt: `ONLY ${id}`, upstream: i ? ['a'] : [], upstreamContext: 'off', timeout: 1 })) };
 const result = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
@@ -59,7 +59,7 @@ function core() {
 function running(api, options = {}) {
   reset(api.handle);
   const r = new Runner(), run = r.start(workflow, agents), ctx = context();
-  api.records.set('original', { address: 'original', state: 'live', status: 'working', labels: { 'workflows.run': run.id } });
+  api.records.set('original', { address: 'original', state: 'live', status: 'working', labels: { 'herdr-workflows.run': run.id } });
   r.update(run.id, 'a', { status: 'running', terminal: 'original', tab: 'original-tab', submittedTurn: 1, launched: Date.now() - 61000, ...options });
   return { r, run, ...ctx };
 }
@@ -75,7 +75,7 @@ test('timeout saves progress and agent notes, stops the root and descendants, an
   const a = r.get(run.id).steps[0];
   assert.equal(a.status, 'timeout'); assert.ok(a.timeoutStoppedAt);
   assert.match(a.checkpoint.text, /Created progress.txt/); assert.match(a.checkpoint.notes, /Remaining: inspect/);
-  assert.ok(a.checkpoint.fileSaved); assert.ok(a.checkpoint.path.startsWith('/app/herdr/data/workflows/'));
+  assert.ok(a.checkpoint.fileSaved); assert.ok(a.checkpoint.path.startsWith('/app/herdr/data/herdr-workflows/'));
   for (const id of ['original', 'child', 'grandchild']) assert.equal(api.records.get(id).state, 'finished');
   assert.equal(api.records.get('unrelated').state, 'live');
   assert.ok(api.calls.findIndex(c => c[0] === 'sh') < api.calls.findIndex(c => c[1] === 'kill'));

@@ -11,8 +11,8 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { reset, files } = await import('./herdr-stub.js');
-const { Runner } = await import('../mods/workflows/runner.js');
-const { snapshotWorktree, changedFiles, contextMode, withUpstreamContext } = await import('../mods/workflows/context.js');
+const { Runner } = await import('../mods/herdr-workflows/runner.js');
+const { snapshotWorktree, changedFiles, contextMode, withUpstreamContext } = await import('../mods/herdr-workflows/context.js');
 const result = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
 const text = stdout => ({ code: 0, stdout, stderr: '' });
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'], modelFlag: '--model' }];
