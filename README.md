@@ -11,7 +11,7 @@ Build reusable agent workflows in a native panel beside **Files** and **Changes*
 
 Tested with Herdr Desktop **0.1.16** and its matching Core. Install your preferred agent CLI separately.
 
-Copy the two folders in `mods/` and both files in `layouts/` into the matching directories under `~/.config/herdr-app/` (or your `HERDR_APP_HOME`). Review existing files before replacing them.
+Copy all folders in `mods/` and both files in `layouts/` into the matching directories under `~/.config/herdr-app/` (or your `HERDR_APP_HOME`). Review existing files before replacing them.
 
 The included layout uses the separate `over9k-usage` mod. Install it or remove that block from your copy of the layout.
 
@@ -21,10 +21,14 @@ Then validate and select the layout:
 herdr_home="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 herdr-app check "$herdr_home/mods/workflows"
 herdr-app check "$herdr_home/mods/workflows-tabs"
+herdr-app check "$herdr_home/mods/pastel-agents"
+herdr-app check "$herdr_home/mods/pastel-pane"
 herdr-app do layout.switch '{"name":"workflows-desktop"}'
 ```
 
 ## Use
+
+Each running agent gets a distinct, persistent Catppuccin pastel color, matched across its sidebar row, tab and pane header. The palette follows the custom Oh My Zsh theme, with a small gap between sidebar agents.
 
 1. Open **Workflows** and create a workflow, or try the **Plan → Build → Review** starter.
 2. Select each step to configure its prompt and agent. Use **Wait for other steps** to set dependencies and upstream context.

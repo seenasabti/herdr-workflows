@@ -44,7 +44,7 @@
                   "id": "agents",
                   "type": "block",
                   "content": {
-                    "mod": "agents"
+                    "mod": "pastel-agents"
                   },
                   "size": {
                     "weight": 1
@@ -102,7 +102,7 @@
                     "pane": {
                       "header": {
                         "content": {
-                          "mod": "pane"
+                          "mod": "pastel-pane"
                         },
                         "reveal": "always",
                         "height": 30,
