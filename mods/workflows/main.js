@@ -9,6 +9,7 @@ import { nodeView, zoomGraph } from "./node-view.js";
 import { CONTEXT_OPTIONS, contextMode } from "./context.js";
 import { AutoDismissNotices } from "./notices.js";
 import { GraphHost, GraphState, MAXIMIZED } from "./hosting.js";
+import { normalizeWorkflowImport } from "./import.js";
 
 const PRESENTATION = "workflows.presentation.v1";
 const SECTION_HEIGHT = "workflows.section-height.v1";
@@ -117,9 +118,8 @@ export default class Workflows extends View {
           else if (command === "import" || command === "import-saved") {
             const text = await readTextFile(`${appHome()}/workflows-import.json`);
             if (!text) throw new Error("Place a workflow JSON at ~/.config/herdr-app/workflows-import.json first.");
-            const w = JSON.parse(text);
-            if (!Array.isArray(w.steps) || !w.name || w.steps.some(s => !s.id || !Array.isArray(s.upstream) || typeof s.prompt !== "string")) throw new Error("Invalid workflow JSON.");
-            if (!w.id || this.runner.deletion(w.id)) w.id = uid(); w.steps.forEach(s => { s.timeout ||= 30; s.model ||= ""; });
+            const w = normalizeWorkflowImport(JSON.parse(text), uid());
+            if (this.runner.deletion(w.id)) w.id = uid();
             if (command === "import-saved") setShared(LIBRARY, [w, ...(shared(LIBRARY) ?? []).filter(x => x.id !== w.id)]);
             else { this.load(w); this.save(); }
           } else if (command.startsWith("open:")) {
