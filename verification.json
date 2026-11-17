@@ -993,5 +993,20 @@
       ],
       "result": "passed"
     }
+  },
+  "compact_actions_1_13_1": {
+    "date": "2026-11-17",
+    "changes": [
+      "Save and Saved controls use their existing icons without visible labels.",
+      "Delete actions are icon-only in the builder, Library and Activity.",
+      "Run workflow is shortened to Run.",
+      "Existing tooltips and accessibility labels remain available."
+    ],
+    "checks": [
+      "JavaScript syntax and whitespace checks passed.",
+      "Source and installed native mod checks passed.",
+      "Installed builder visually verified: Save/Delete icons and Run caption.",
+      "Running app reported no errors."
+    ]
   }
 }

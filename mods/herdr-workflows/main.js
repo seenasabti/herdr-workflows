@@ -329,7 +329,7 @@ export default class Workflows extends View {
                 .child(div().text_size(10.5).text_color(this.runner.deletion(w.id)?.state === "failed" ? t.blocked : t.muted)
                   .child(this.runner.deletion(w.id) ? this.runner.deletion(w.id).state === "failed" ? "Cleanup needs attention" : "Removing agents…" : `${w.steps.length} ${w.steps.length === 1 ? "step" : "steps"}`)))
               .when(w.id === this.w.id, el => el.child(icon("check", 13).text_color(t.accent))))
-            .child(button(`delete-${w.id}`, this.runner.deletion(w.id)?.state === "failed" ? "Retry delete" : this.runner.deletion(w.id) ? "Deleting…" : "Delete", cx => this.deleteWorkflow(w.id, cx), {
+            .child(button(`delete-${w.id}`, "", cx => this.deleteWorkflow(w.id, cx), {
               glyph: "trash", kind: "danger", small: true, disabled: Boolean(this.runner.deletion(w.id) && this.runner.deletion(w.id).state !== "failed"), hint: `Delete ${w.name}, its runs and all its agents`
             })))))
         .when(this.library && this.deletionVisible(job, cx), el => el.child(this.deletionNotice(job)))
@@ -562,9 +562,9 @@ export default class Workflows extends View {
               .when(Boolean(s.handoff.errors?.length), el => el.child(hint(s.handoff.errors.join("\n"))))));
         }))
         .when((active || r.cancelError) && !deletion, el => el.child(button(`cancel-${r.id}`, "Cancel run", cx => this.runner.cancel(r.id, cx), { glyph: "stop", small: true, kind: "danger" }).w_full().mt(2)))
-        .child(button(`delete-workflow-run-${r.id}`, deletion?.state === "failed" ? "Retry delete" : deletion ? "Deleting workflow…" : "Delete workflow, agents & notes", cx => this.deleteWorkflow(r.workflow, cx), {
+        .child(button(`delete-workflow-run-${r.id}`, "", cx => this.deleteWorkflow(r.workflow, cx), {
           glyph: "trash", kind: "danger", small: true, disabled: Boolean(deletion && deletion.state !== "failed"), hint: "Deletes the workflow, every run, its agents and generated notes"
-        }).w_full())
+        }).self_start())
         .child(hint("Removes all runs, agents and generated notes for this workflow."))));
   }
   runs() {
@@ -607,7 +607,7 @@ export default class Workflows extends View {
         .when(Boolean(this.w.steps.length), el => el.child(h_flex().min_w(0).gap(5).items_center().text_size(10).line_height(1.2).text_color(t.dim).tooltip(readiness)
           .child(div().size(5).flex_none().rounded(3).bg(!errors.length && !this.refreshing ? t.done : t.dim))
           .child(div().flex_1().min_w(0).truncate().child(readiness)))))
-      .child(button("run", deletion ? deletion.state === "failed" ? "Retry delete" : "Deleting agents…" : unfinished ? "View run" : "Run workflow", cx => {
+      .child(button("run", deletion ? "" : unfinished ? "View run" : "Run", cx => {
         if (deletion) this.deleteWorkflow(this.w.id, cx);
         else if (unfinished) { this.mode = "runs"; this.expanded[latest.id] = true; }
         else { if (firstIncomplete) this.select(firstIncomplete.id); this.start(cx); }
@@ -695,8 +695,8 @@ export default class Workflows extends View {
       .when(this.mode === "edit", el => el.child(v_flex().px(14).pb(12).gap(7).flex_none()
         .child(h_flex().h(22).items_center()
           .child(div().flex_1().child(label("Workflow name")))
-          .child(button("save", this.saved ? "Saved" : "Save", () => this.save(), { glyph: this.saved ? "check" : "save", small: true, kind: "ghost", disabled: this.saved || Boolean(deletion), hint: this.saved ? "Saved to your library" : "Save to your library · ⌘S / Ctrl+S" }))
-          .child(button("delete-current", "Delete", cx => this.deleteWorkflow(this.w.id, cx), { glyph: "trash", small: true, kind: "danger", disabled: Boolean(deletion && deletion.state !== "failed"), hint: "Delete this workflow, all its runs, agents and generated notes" })))
+          .child(button("save", "", () => this.save(), { glyph: this.saved ? "check" : "save", small: true, kind: "ghost", disabled: this.saved || Boolean(deletion), hint: this.saved ? "Saved to your library" : "Save to your library · ⌘S / Ctrl+S" }))
+          .child(button("delete-current", "", cx => this.deleteWorkflow(this.w.id, cx), { glyph: "trash", small: true, kind: "danger", disabled: Boolean(deletion && deletion.state !== "failed"), hint: "Delete this workflow, all its runs, agents and generated notes" })))
         .child(this.field("workflow"))))
       .when(this.mode === "edit" && this.w.steps.length > 0, el => el.child(this.builder(serious, all, latest, cx)))
       .when(this.mode === "edit" && !this.w.steps.length, el => el.child(this.empty()))

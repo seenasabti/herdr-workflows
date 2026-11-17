@@ -36,7 +36,7 @@ Each running agent gets a persistent Catppuccin pastel color, matched across its
 
 1. Open **Workflows** and create a workflow, or try the **Plan → Build → Review** starter.
 2. Select each step to configure its prompt and agent. Use **Wait for other steps** to set dependencies and upstream context.
-3. **Save**, then **Run workflow** in your selected space and worktree. Follow progress in **Activity**.
+3. Use the **Save icon**, then **Run** in your selected space and worktree. Follow progress in **Activity**.
 
 Drag the divider between the workflow map and step settings to adjust their heights. The split is remembered in both Graph and List views.
 
