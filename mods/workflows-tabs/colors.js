@@ -10,7 +10,7 @@ const PALETTE = [
   "#b4befe", "#fab387", "#a6e3a1", "#89b4fa", "#f9e2af", "#f38ba8",
 ];
 
-// Additional agents get new hues instead of wrapping around the palette.
+// Additional agents get new hues before reusing a color.
 function extraPastel(index) {
   const hue = ((index * 137.507764 + 17) % 360) / 60;
   const chroma = 0.24, x = chroma * (1 - Math.abs(hue % 2 - 1));
@@ -20,18 +20,23 @@ function extraPastel(index) {
   return "#" + channels.map(v => Math.round((v + 0.67) * 255).toString(16).padStart(2, "0")).join("");
 }
 
+// Rounded RGB values make the hue sequence finite. Bound the search up front:
+// an accumulated history must never leave rendering searching forever.
+const COLORS = [...new Set([...PALETTE, ...Array.from({ length: 1024 }, (_, i) => extraPastel(i))])];
+function reusedColor(address) {
+  let hash = 2166136261;
+  for (const char of address) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return COLORS[(hash >>> 0) % COLORS.length];
+}
+
 // Persist by full terminal address: sorting, focusing, renaming, and reloads
 // keep an agent's color. All mods consult the same map, including sub-agents.
 function colorFor(address) {
   const stored = shared(COLOR_KEY);
   const colors = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
   if (rgb(colors[address])) return colors[address];
-  const used = new Set(Object.values(colors));
-  let index = 0, color;
-  do {
-    color = index < PALETTE.length ? PALETTE[index] : extraPastel(index - PALETTE.length);
-    index++;
-  } while (used.has(color));
+  const used = new Set(Object.values(colors).filter(color => typeof color === "string").map(color => color.toLowerCase()));
+  const color = COLORS.find(candidate => !used.has(candidate)) ?? reusedColor(address);
   setShared(COLOR_KEY, { ...colors, [address]: color });
   return color;
 }

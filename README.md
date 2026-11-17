@@ -28,7 +28,7 @@ herdr-app do layout.switch '{"name":"workflows-desktop"}'
 
 ## Use
 
-Each running agent gets a distinct, persistent Catppuccin pastel color, matched across its sidebar row, tab and pane header. The palette follows the custom Oh My Zsh theme, with a small gap between sidebar agents.
+Each running agent gets a persistent Catppuccin pastel color, matched across its sidebar row, tab and pane header. New agents use unused colors first; after the saved palette is exhausted, colors are reused deterministically. The palette follows the custom Oh My Zsh theme, with a small gap between sidebar agents.
 
 1. Open **Workflows** and create a workflow, or try the **Plan → Build → Review** starter.
 2. Select each step to configure its prompt and agent. Use **Wait for other steps** to set dependencies and upstream context.
