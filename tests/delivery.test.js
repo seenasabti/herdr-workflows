@@ -25,13 +25,19 @@ function fixture(options = {}, workflow = definition) {
       const address = 't' + ++tabs; records.set(address, { address, state: 'live', labels: {} });
       return result({ terminal: address, tab: 'tab' + tabs });
     }
+    if (cmd === 'sh') return result({});
     assert.equal(cmd, 'hc');
     if (args[0] === 'label') return result({});
     if (args[0] === 'ls') return result({ terminals: [...records.values()] });
     if (args[0] === 'get') return result(records.get(args[1]));
     if (args[0] === 'kill') { records.get(args[1]).state = 'finished'; return result({}); }
     if (args[0] === 'wait') return options.wait ? options.wait(++waits, args, settings) : (waits++, ready());
-    if (args[0] === 'send') return options.send ? options.send(++sends, args, settings) : (sends++, result({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } }));
+    if (args[0] === 'read') return { code: 0, stdout: records.get(args.at(-1))?.output ?? '', stderr: '' };
+    if (args[0] === 'send') {
+      const tag = args.at(-1).match(/^Handoff tag: ("[^\n]+")$/m);
+      if (tag) records.get(args.at(-2)).output = `HERDR_HANDOFF_BEGIN_${JSON.parse(tag[1])}\nTask completed.\nHERDR_HANDOFF_END_${JSON.parse(tag[1])}`;
+      return options.send ? options.send(++sends, args, settings) : (sends++, result({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } }));
+    }
     assert.fail('Unexpected command ' + args.join(' '));
   });
   const runner = new Runner(), run = runner.start(workflow, agents), ctx = context();
@@ -46,7 +52,8 @@ for (const stream of ['stderr', 'stdout']) test(`a structured zero-input ${strea
   assert.equal(f.runner.get(f.run.id).steps[0].submittedTurn, 5);
   assert.equal(f.runner.get(f.run.id).steps[1].status, 'queued');
   const sendCalls = f.calls.filter(call => call.args[0] === 'send');
-  assert.ok(sendCalls.every(call => call.args.at(-2) === 't1' && call.args.at(-1) === 'TASK a'));
+  assert.ok(sendCalls.every(call => call.args.at(-2) === 't1' && call.args.at(-1) === sendCalls[0].args.at(-1)));
+  assert.match(sendCalls[0].args.at(-1), /## Your task\n\nTASK a(?:\n|$)/);
   assert.ok(sendCalls.every(call => call.args.includes('--if') && call.args[call.args.indexOf('--if') + 1] === 'idle' && !call.args.includes('--force')));
   const firstSend = f.calls.indexOf(sendCalls[0]), nextWait = f.calls.findIndex((call, i) => i > firstSend && call.args[0] === 'wait');
   assert.ok(nextWait > firstSend && nextWait < f.calls.indexOf(sendCalls[1]));
@@ -158,6 +165,7 @@ test('a startup done transition cannot complete the step before its own submitte
   assert.deepEqual(f.runner.get(f.run.id).steps.map(s => s.status), ['running', 'queued']);
   assert.equal(f.counts().tabs, 1); assert.equal(f.runner.get(f.run.id).steps[0].submittedTurn, 9);
   f.runner.accept(f.run.id, 'a', { ended: true, reason: 'status', status: 'idle', turn: 10 }, 9, f.cx);
+  await f.flush();
   assert.equal(f.runner.get(f.run.id).steps[0].status, 'complete');
 });
 

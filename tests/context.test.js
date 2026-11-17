@@ -18,7 +18,7 @@ const text = stdout => ({ code: 0, stdout, stderr: '' });
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'], modelFlag: '--model' }];
 const step = (id, upstream = [], upstreamContext) => ({ id, name: id, prompt: `TASK[${id}]`, agent: 'codex', model: '', upstream, upstreamContext, timeout: 30 });
 function context() {
-  const pending = [], cx = { notify() {}, spawn(fn) { pending.push(fn(cx)); } };
+  const pending = [], cx = { notify() {}, async sleep() {}, spawn(fn) { pending.push(fn(cx)); } };
   return { cx, pending, async flush() { while (pending.length) await Promise.all(pending.splice(0)); } };
 }
 
@@ -82,7 +82,7 @@ function fakeCore() {
     if (args[0] === 'wait') return result({ ended: true, reason: 'status', status: 'idle', turn: 1 });
     if (args[0] === 'read') return text(records.get(args.at(-1))?.output ?? 'Recent completion output: changed the intended file; validation passed.');
     if (args[0] === 'send') {
-      const prompt = args.at(-1), id = prompt.match(/^TASK\[([^\]]+)\]/)[1];
+      const prompt = args.at(-1), id = prompt.match(/TASK\[([^\]]+)\]/)[1];
       contents.set(id + '.txt', id);
       const note = prompt.match(/write a concise Markdown handoff to ("[^\n]+")\. Create/);
       if (note) files.set(JSON.parse(note[1]), `SUMMARY_${id}: completed the task. Checks: validation passed. Remaining: review the result.`);
@@ -107,26 +107,28 @@ test('default context follows direct parents and joins; independent work is not 
   assert.equal(r.get(run.id).steps[2].upstreamContext, 'summary_files');
   await finish(r, run.id, ctx);
   const prompts = api.calls.filter(c => c[1] === 'send').map(c => c.at(-1));
-  assert.equal(prompts.length, 5); assert.equal(prompts.find(p => p.startsWith('TASK[independent]')), 'TASK[independent]');
-  const b = prompts.find(p => p.startsWith('TASK[B]')), joined = prompts.find(p => p.startsWith('TASK[join]'));
+  assert.equal(prompts.length, 5); assert.doesNotMatch(prompts.find(p => p.includes('TASK[independent]')), /SUMMARY_A|Context from completed upstream steps/);
+  const b = prompts.find(p => p.includes('TASK[B]')), joined = prompts.find(p => p.includes('TASK[join]'));
   assert.ok(prompts.every(p => !p.includes('/app/herdr') && !p.includes('.herdr/workflows/')));
   assert.match(b, /SUMMARY_A/); assert.match(b, /a\.txt/i); assert.doesNotMatch(b, /SUMMARY_independent|independent\.txt/);
   assert.match(joined, /SUMMARY_B/); assert.match(joined, /SUMMARY_C/); assert.doesNotMatch(joined, /SUMMARY_A|independent\.txt/);
   const a = r.get(run.id).steps.find(s => s.id === 'A');
   assert.deepEqual(a.handoff.files, [{ path: 'A.txt', change: 'added' }]); assert.equal(a.fileBaseline, null);
-  assert.ok(api.calls.findIndex(c => c[0] === 'sh') < api.calls.findIndex(c => c[1] === 'send' && c.at(-1).startsWith('TASK[B]')));
+  assert.ok(api.calls.findIndex(c => c[0] === 'sh') < api.calls.findIndex(c => c[1] === 'send' && c.at(-1).includes('TASK[B]')));
   assert.equal(definition.steps[2].upstreamContext, undefined);
 });
 
-test('Files only excludes summaries and summary report links; Off adds no context or handoff overhead', async () => {
+test('Files only excludes parent summaries; Off excludes parent context while every new step saves its own result', async () => {
   for (const mode of ['files', 'off']) {
     const api = fakeCore(); reset(api.handle);
     const r = new Runner(), ctx = context(), run = r.start({ id: 'file-mode', name: 'File mode', steps: [step('A'), step('B', ['A'], mode)] }, agents);
     await finish(r, run.id, ctx);
     const prompts = api.calls.filter(c => c[1] === 'send').map(c => c.at(-1));
-    assert.equal(prompts[0], 'TASK[A]');
+    assert.doesNotMatch(prompts[0], /Context from completed upstream steps/);
     if (mode === 'files') { assert.match(prompts[1], /A\.txt/); assert.doesNotMatch(prompts[1], /SUMMARY_|completed\.md|handoff\.md/); }
-    else { assert.equal(prompts[1], 'TASK[B]'); assert.equal(api.calls.filter(c => c[0] === 'git').length, 0); }
+    else { assert.doesNotMatch(prompts[1], /Context from completed upstream steps|SUMMARY_A/); assert.equal(api.calls.filter(c => c[0] === 'git').length, 0); }
+    assert.ok(r.get(run.id).steps.every(s => s.handoff.summaryStatus === 'captured'));
+    assert.match(r.get(run.id).steps[1].handoff.result, /SUMMARY_B/);
   }
 });
 
@@ -137,7 +139,7 @@ test('independent steps ignore a stored context preference and existing run opti
   definition.steps[1].upstreamContext = 'off';
   assert.equal(contextMode(definition.steps[0]), 'off'); assert.equal(r.get(run.id).steps[1].upstreamContext, 'files');
   await finish(r, run.id, ctx);
-  assert.equal(api.calls.find(c => c[1] === 'send').at(-1), 'TASK[A]');
+  assert.doesNotMatch(api.calls.find(c => c[1] === 'send').at(-1), /Context from completed upstream steps/);
 });
 
 test('missing Git tracking or report-write permission keeps the summary available without blocking children', async () => {
@@ -146,8 +148,8 @@ test('missing Git tracking or report-write permission keeps the summary availabl
   await finish(r, run.id, ctx);
   const report = r.get(run.id).steps[0].handoff;
   assert.equal(report.files, null); assert.equal(report.fileSaved, false); assert.match(report.errors.join(), /write failed/);
-  const prompt = api.calls.find(c => c[1] === 'send' && c.at(-1).startsWith('TASK[B]')).at(-1);
-  assert.match(prompt, /SUMMARY_A/); assert.match(prompt, /file tracking was unavailable/); assert.match(prompt, /saved in Activity/);
+  const prompt = api.calls.find(c => c[1] === 'send' && c.at(-1).includes('TASK[B]')).at(-1);
+  assert.match(prompt, /SUMMARY_A/); assert.match(prompt, /file tracking was unavailable/); assert.match(prompt, /Captured parent notes follow/); assert.doesNotMatch(prompt, /Full handoff saved/);
 });
 
 test('a collection deadline releases a verified parent with a warning and rejects late file attribution', async () => {
@@ -180,6 +182,6 @@ test('a completed retry keeps the original file baseline so children see work fr
   r.retry(run.id, 'A', ctx.cx); await ctx.flush(); await finish(r, run.id, ctx);
   const a = r.get(run.id).steps[0];
   assert.deepEqual(a.handoff.files.map(f => f.path), ['A.txt', 'prior-attempt.txt']);
-  const prompt = api.calls.find(c => c[1] === 'send' && c.at(-1).startsWith('TASK[B]')).at(-1);
+  const prompt = api.calls.find(c => c[1] === 'send' && c.at(-1).includes('TASK[B]')).at(-1);
   assert.match(prompt, /prior-attempt\.txt/); assert.equal(a.attempt, 1);
 });

@@ -19,3 +19,10 @@ test('capture takes the latest complete matching handoff and tolerates native bu
   assert.equal(extractHandoff(output, 'wrong'), null);
   assert.equal(extractHandoff('HERDR_HANDOFF_BEGIN_tag\nunfinished', 'tag'), null);
 });
+test('native wrapping can split either delimiter without admitting prose or the echoed instruction', () => {
+  const output = '\u001b]0;Codex\u0007• HERDR_HANDOFF_BEGIN_\n  longtag\nEvidence: reviewed ReviewWorkspacePage.tsx:42.\n  HERDR_HANDOFF_END_\n  longtag\nCLI footer';
+  assert.equal(extractHandoff(output, 'longtag'), 'Evidence: reviewed ReviewWorkspacePage.tsx:42.');
+  assert.equal(extractHandoff(inlineHandoffInstruction('longtag'), 'longtag'), null);
+  assert.equal(extractHandoff('HERDR_HANDOFF_BEGIN_\nthis is prose longtag\ncontent\nHERDR_HANDOFF_END_longtag', 'longtag'), null);
+  assert.equal(extractHandoff('HERDR_HANDOFF_BEGIN_longtag\nHERDR_HANDOFF_END_longtag', 'longtag'), null);
+});

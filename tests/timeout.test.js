@@ -49,6 +49,9 @@ function core() {
         const tag = prompt.match(/^Handoff tag: ("[^\n]+")$/m);
         if (tag) terminal.output = `• HERDR_HANDOFF_BEGIN_${JSON.parse(tag[1])}\nCompleted: created progress.txt.\nRemaining: inspect it and run validation.\nHERDR_HANDOFF_END_${JSON.parse(tag[1])}`;
         else { const path = JSON.parse(prompt.match(/Write a concise Markdown handoff to (.+)\./)[1]); files.set(path, 'Completed: created progress.txt.\nRemaining: inspect it and run validation.'); }
+      } else {
+        const tag = prompt.match(/^Handoff tag: ("[^\n]+")$/m);
+        if (tag) terminal.output = `HERDR_HANDOFF_BEGIN_${JSON.parse(tag[1])}\nCompleted the remaining task and verified the result.\nHERDR_HANDOFF_END_${JSON.parse(tag[1])}`;
       }
       return result({ turn: 2, wait: { ended: true, reason: 'status', status: 'done', turn: 3 } });
     }
@@ -85,14 +88,15 @@ test('timeout saves progress and agent notes, stops the root and descendants, an
   r.retry(run.id, 'a', cx); r.retry(run.id, 'a', cx); await flush();
   assert.equal(r.get(run.id).steps[0].attempt, 1); assert.equal(r.get(run.id).steps[0].launched, null);
   r.tick(cx); await flush();
-  const retry = api.calls.find(c => c[1] === 'send' && c.at(-1).startsWith('ONLY a'));
+  const retry = api.calls.find(c => c[1] === 'send' && /## Your task\n\nONLY a(?:\n|$)/.test(c.at(-1)));
   assert.match(retry.at(-1), /Saved progress report/); assert.match(retry.at(-1), /Completed: created progress.txt/);
   assert.match(retry.at(-1), /Continue the work already present/);
   assert.equal(r.get(run.id).steps[0].status, 'complete'); assert.equal(r.get(run.id).steps[1].status, 'queued');
   r.tick(cx); r.tick(cx); await flush();
   assert.equal(r.get(run.id).steps[1].status, 'complete');
   assert.equal(api.calls.filter(c => c[0] === 'herdr-app').length, 2);
-  assert.equal(api.calls.find(c => c[1] === 'send' && c.at(-1) === 'ONLY b').at(-1), 'ONLY b');
+  const lastPrompt = api.calls.find(c => c[1] === 'send' && /## Your task\n\nONLY b(?:\n|$)/.test(c.at(-1))).at(-1);
+  assert.doesNotMatch(lastPrompt, /Saved progress report|ONLY a/);
 });
 
 test('deadline watchdog kills an agent even while the handoff request is still pending', async t => {

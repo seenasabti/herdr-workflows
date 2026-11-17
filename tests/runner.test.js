@@ -14,23 +14,32 @@ const result = x => ({ code: 0, stdout: JSON.stringify(x), stderr: '' });
 function context() {
   const pending = [];
   const cx = { notify() {}, spawn(fn) { pending.push(fn(cx)); } };
-  return { cx, pending, flush: () => Promise.all(pending.splice(0)) };
+  return { cx, pending, async flush() { while (pending.length) await Promise.all(pending.splice(0)); } };
 }
-test('runner waits for readiness, submits only the prompt, and launches B once after A', async () => {
-  const calls = []; let tab = 0;
+test('runner waits for readiness, submits one task packet, and launches B once after A', async () => {
+  const calls = [], outputs = new Map(); let tab = 0;
   reset(async (cmd, args) => {
     calls.push([cmd, ...args]);
     if (cmd === 'herdr-app') return result({ tab: 'tab' + ++tab, terminal: 't' + tab });
+    if (cmd === 'sh') return result({});
     if (args[0] === 'label') return result({});
     if (args[0] === 'wait') return result({ ended: true, reason: 'status', status: 'idle', turn: 1 });
-    if (args[0] === 'send') return result({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } });
+    if (args[0] === 'read') return { code: 0, stdout: outputs.get(args.at(-1)) ?? '', stderr: '' };
+    if (args[0] === 'send') {
+      const tag = args.at(-1).match(/^Handoff tag: ("[^\n]+")$/m);
+      if (tag) outputs.set(args.at(-2), `HERDR_HANDOFF_BEGIN_${JSON.parse(tag[1])}\nTask completed.\nHERDR_HANDOFF_END_${JSON.parse(tag[1])}`);
+      return result({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } });
+    }
     throw new Error('Unexpected call');
   });
   const r = new Runner(), { cx, flush } = context(), run = r.start(w, agents);
   assert.throws(() => r.start(w, agents), /already running/);
   r.tick(cx); r.tick(cx); await flush();
   assert.equal(tab, 1); assert.equal(r.get(run.id).steps[0].status, 'complete');
-  assert.deepEqual(calls.filter(x => x[1] === 'send')[0].slice(-2), ['t1', 'ONLY a']);
+  const firstSend = calls.find(x => x[1] === 'send');
+  assert.equal(firstSend.at(-2), 't1');
+  assert.equal(firstSend.at(-1), r.get(run.id).steps[0].submittedPrompt);
+  assert.match(firstSend.at(-1), /## Your task\n\nONLY a(?:\n|$)/);
   assert.ok(calls.findIndex(x => x[1] === 'wait') < calls.findIndex(x => x[1] === 'send'));
   r.tick(cx); r.tick(cx); await flush(); r.tick(cx); await flush();
   assert.equal(tab, 2); assert.equal(r.get(run.id).steps[1].status, 'complete');

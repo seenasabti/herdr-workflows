@@ -2,9 +2,10 @@ import { exec, spaces, focused, panes, shared, setShared, terminals, machines, c
 import { copy, uid, ready, validate, argvFor, completed, activeStates } from "./graph.js";
 import { catalogModels, configuredModel } from "./execution.js";
 import { CHECKPOINT_GRACE, newCheckpoint, captureProgress, saveCheckpoint, handoffPrompt, readHandoff, retryPrompt } from "./checkpoint.js";
-import { contextMode, needsHandoff, snapshotWorktree, handoffInstruction, collectStepHandoff, fallbackHandoff, formatHandoff, withUpstreamContext } from "./context.js";
+import { contextMode, needsHandoff, needsFileTracking, snapshotWorktree, handoffInstruction, collectStepHandoff, fallbackHandoff, formatHandoff, withUpstreamContext } from "./context.js";
 import { OWNERSHIP, newArtifactStore, rememberArtifacts, artifactLocations, pendingArtifactWrites, removeArtifactNotes } from "./artifacts.js";
 import { labelKeys, workflowLabel } from "./identity.js";
+import { withTaskContext } from "./task-context.js";
 
 export const RUNS = "herdr-workflows.runs.v1";
 export const CAPS = "herdr-workflows.agents.v1";
@@ -100,6 +101,7 @@ export class Runner {
     const folder = (f?.space === space.id ? f.cwd : null) || panes().find(p => space.tabs.some(t => t.id === p.tab) && p.cwd)?.cwd || space.folder;
     if (!folder) throw new Error("Open a terminal in the intended worktree first.");
     const r = { id: uid(), workflow: w.id, name: w.name, space: space.id, spaceName: space.name, machine: space.machine, folder, created: Date.now(), updated: Date.now(), owner: this.owner, lease: Date.now(), steps: w.steps.map(s => ({ ...copy(s), upstreamContext: contextMode(s), argv: argvFor(agents.find(a => a.key === s.agent), s.model, agents.find(a => a.key === s.agent), s), status: "queued", attempt: 0 })) };
+    r.captureResults = true;
     r.artifactStore = newArtifactStore(); rememberArtifacts(r);
     this.save(r); return r;
   }
@@ -161,7 +163,7 @@ export class Runner {
       try {
         const r = this.get(id), s = r.steps.find(x => x.id === sid);
         if (r.cancelled || this.deletion(r.workflow)) { this.update(id, sid, { launchPending: false }); return; }
-        if (needsHandoff(r, sid) && !s.fileBaseline) {
+        if (needsFileTracking(r, sid) && !s.fileBaseline) {
           let baseline;
           try { baseline = await snapshotWorktree(r); } catch (e) { baseline = { available: false, error: message(e) }; }
           this.update(id, sid, { fileBaseline: baseline });
@@ -177,7 +179,7 @@ export class Runner {
         // Label the exact attempt before submitting; assists inspection and duplicate diagnosis.
         await json("hc", ["label", tab.terminal, `herdr-workflows.workflow=${r.workflow}`, `herdr-workflows.run=${id}`, `herdr-workflows.step=${sid}`, `herdr-workflows.attempt=${s.attempt}`]);
         this.update(id, sid, { launchPending: false });
-        const prompt = handoffInstruction(r, s, withUpstreamContext(r, s, retryPrompt(s)));
+        const prompt = handoffInstruction(r, s, withUpstreamContext(r, s, withTaskContext(r, s, retryPrompt(s))));
         const deadline = Date.now() + STARTUP_DELIVERY_LIMIT;
         const currentDelivery = () => {
           const current = this.get(id), step = current?.steps.find(step => step.id === sid);
@@ -243,7 +245,7 @@ export class Runner {
     if (this.overdue(s)) { this.beginTimeout(id, sid, cx); return; }
     if (completed(wait, baseline)) {
       if (needsHandoff(r, sid)) {
-        this.update(id, sid, { status: "saving_context", taskFinishedAt: Date.now(), completion: wait, handoffDeadline: Date.now() + 20000, detail: "Task complete. Saving its summary and file changes for connected steps…" });
+        this.update(id, sid, { status: "saving_context", taskFinishedAt: Date.now(), completion: wait, handoffDeadline: Date.now() + 20000, detail: "Task complete. Saving its result and any file changes…" });
         this.collectHandoff(id, sid, cx);
       } else this.update(id, sid, { status: "complete", finished: Date.now(), detail: "Submitted turn completed", completion: wait });
     }
@@ -268,7 +270,9 @@ export class Runner {
   finishHandoff(id, sid, report) {
     const run = this.get(id), step = run?.steps.find(s => s.id === sid);
     if (!run || run.cancelled || this.deletion(run.workflow) || step?.status !== "saving_context" || step.attempt !== report.attempt) return;
-    this.update(id, sid, { status: "complete", handoff: report, fileBaseline: null, finished: Date.now(), detail: "Task and upstream handoff completed" });
+    const detail = report.summaryStatus === "unavailable" ? "Task complete; its result could not be captured. Inspect the tab."
+      : report.summaryStatus === "not_requested" ? "Task complete. File-change report saved." : "Task result captured";
+    this.update(id, sid, { status: "complete", handoff: report, fileBaseline: null, finished: Date.now(), detail });
   }
   collectHandoff(id, sid, cx) {
     const run = this.get(id), step = run?.steps.find(s => s.id === sid), key = JSON.stringify([id, sid, step?.attempt]);
@@ -276,7 +280,7 @@ export class Runner {
     this.handoffBusy.add(key);
     const valid = () => { const r = this.get(id), s = r?.steps.find(s => s.id === sid); return r && !r.cancelled && !this.deletion(r.workflow) && s?.status === "saving_context" && s.attempt === step.attempt && Date.now() < s.handoffDeadline; };
     cx.spawn(async cx => {
-      try { const report = await collectStepHandoff(run, step, valid); if (report && valid()) this.finishHandoff(id, sid, report); }
+      try { const report = await collectStepHandoff(run, step, valid, ms => cx.sleep(ms)); if (report && valid()) this.finishHandoff(id, sid, report); }
       catch (e) { if (valid()) { const report = fallbackHandoff(run, step, message(e)); report.text = formatHandoff(report, step); this.finishHandoff(id, sid, report); } }
       finally { this.handoffBusy.delete(key); cx.notify(); }
     });

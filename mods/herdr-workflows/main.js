@@ -34,7 +34,7 @@ export default class Workflows extends View {
     this.handle = cx.focus_handle();
     this.inputs = {};
     for (const key of ["workflow", "name", "model", "timeout", "prompt"]) {
-      const input = key === "prompt" ? TextareaState.new({ rows: 6, placeholder: "What should this step do? Only this prompt is sent." }) : InputState.new();
+      const input = key === "prompt" ? TextareaState.new({ rows: 6, placeholder: "Describe this step’s task. Workflow context is added automatically." }) : InputState.new();
       input.on("change", (_e, cx) => {
         if (this.loading) return;
         const s = this.w.steps.find(s => s.id === this.selected);
@@ -534,7 +534,7 @@ export default class Workflows extends View {
           const reportKey = `${r.id}/${s.id}`;
           const exists = this.tabExists(s, r);
           const detail = s.status === "queued" ? s.upstream.length ? `Waiting for ${s.upstream.map(id => r.steps.find(x => x.id === id)?.name ?? "upstream step").join(" + ")}` : "Waiting for its turn"
-            : s.status === "complete" ? [s.model || "Default model", tuningSummary(s)].filter(Boolean).join(" · ") : s.status === "running" ? "Working in its own tab" : s.status === "needs_input" ? "Open the tab to answer. Following steps will wait." : s.detail;
+            : s.status === "complete" ? s.handoff?.summaryStatus === "unavailable" ? "Task complete; result unavailable. Open the tab to inspect its output." : [s.model || "Default model", tuningSummary(s)].filter(Boolean).join(" · ") : s.status === "running" ? "Working in its own tab" : s.status === "needs_input" ? "Open the tab to answer. Following steps will wait." : s.detail;
           return v_flex().gap(7).pt(10).border_t_1().border_color(t.border)
             .child(h_flex().gap(7).items_center()
               .child(div().size(21).flex_none().flex().items_center().justify_center().rounded(6).bg(t.raised).text_color(t.muted).text_size(10).child(String(i + 1)))
@@ -547,7 +547,7 @@ export default class Workflows extends View {
               .when(exists, el => el.child(button(`open-${r.id}-${s.id}`, s.status === "needs_input" ? "Answer in tab" : "Open tab", () => this.open(s, r), { small: true, glyph: "arrow-up-right", kind: s.status === "needs_input" ? "primary" : "secondary" })))
               .when(!exists && Boolean(s.tab), el => el.child(div().py(4).text_size(10.5).text_color(t.dim).child("Tab closed")))
               .when(Boolean(s.checkpoint), el => el.child(button(`report-${r.id}-${s.id}`, this.expandedReports[reportKey] ? "Hide report" : "Report", () => { this.expandedReports[reportKey] = !this.expandedReports[reportKey]; }, { small: true, glyph: "prompt", hint: "View the saved progress report and handoff notes" })))
-              .when(Boolean(s.handoff), el => el.child(button(`handoff-${r.id}-${s.id}`, this.expandedReports[reportKey + "/handoff"] ? "Hide handoff" : "Handoff", () => { this.expandedReports[reportKey + "/handoff"] = !this.expandedReports[reportKey + "/handoff"]; }, { small: true, glyph: "prompt", hint: "View this step’s summary and observed file changes" })))
+              .when(Boolean(s.handoff), el => el.child(button(`handoff-${r.id}-${s.id}`, this.expandedReports[reportKey + "/handoff"] ? r.captureResults ? "Hide result" : "Hide handoff" : r.captureResults ? "Result" : "Handoff", () => { this.expandedReports[reportKey + "/handoff"] = !this.expandedReports[reportKey + "/handoff"]; }, { small: true, glyph: "prompt", hint: "View this step’s captured output, handoff and observed file changes" })))
               .when(!r.cancelled && s.status === "timing_out" && Boolean(s.timeoutError), el => el.child(button(`retry-stop-${r.id}-${s.id}`, "Retry stop", cx => this.runner.stopTimedOut(r.id, s.id, cx, true), { small: true, glyph: "stop", kind: "danger" })))
               .when(!r.cancelled && (["failed", "timeout"].includes(s.status) || s.status === "needs_input" && s.submittedTurn == null), el => el.child(button(`retry-${r.id}-${s.id}`, "Retry step", cx => this.runner.retry(r.id, s.id, cx), { small: true, glyph: "refresh", disabled: this.runner.busy.has(r.id), hint: s.checkpoint ? "Continue this task in a new session with its saved progress report" : "Retry this step in a fresh session" }))))
             .when(Boolean(s.checkpoint) && Boolean(this.expandedReports[reportKey]), el => el.child(v_flex().gap(6).p(9).rounded(8).border_1().border_color(t.border).bg(t.canvas)
