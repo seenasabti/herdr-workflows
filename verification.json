@@ -746,5 +746,68 @@
       "/tmp/workflows-center-restored-verified.png"
     ],
     "left_maximized": true
+  },
+  "review_hardening_1_10_1": {
+    "date": "2026-11-16",
+    "workflow": "Each confirmed finding was fixed by a separate subagent, reviewed by the parent and committed separately.",
+    "findings": [
+      {
+        "fix": "Validate workflow imports before any draft or library writes; reject malformed types, IDs and graphs.",
+        "commit": "5881135"
+      },
+      {
+        "fix": "Undo removal validates restored connections atomically and preserves current edits on a cycle conflict.",
+        "commit": "e9a12a7"
+      },
+      {
+        "fix": "Cancel and Retry discover and verify shutdown of the previous attempt and its descendant agents.",
+        "commit": "5a82b1e"
+      },
+      {
+        "fix": "Pastel allocation remains bounded after all 372 colors are used, preserving stored assignments.",
+        "commit": "28c5332"
+      },
+      {
+        "fix": "Tab dragging follows stable tab and space IDs through live tab closure, reordering and space changes.",
+        "commit": "e4e5c09"
+      }
+    ],
+    "automated_tests": {
+      "passed": 120,
+      "failed": 0,
+      "added_regressions": 34
+    },
+    "javascript_syntax": "All mod and test JavaScript files passed node --check.",
+    "native_checks": {
+      "source": "All four mods passed.",
+      "installed": "All four mods passed.",
+      "mods": [
+        "workflows",
+        "workflows-tabs",
+        "pastel-agents",
+        "pastel-pane"
+      ]
+    },
+    "real_core_shutdown_smoke": {
+      "processes": "Temporary sleeping processes, including outlive-parent children; no model sessions launched.",
+      "cancel": "Root, child and grandchild stopped; unrelated process stayed live.",
+      "retry": "Surviving child stopped after its root record had been removed; replacement attempt queued once.",
+      "cleanup": "All temporary smoke-test terminals killed and removed."
+    },
+    "installed_visual_review": {
+      "panel_widths_px": [
+        441,
+        280
+      ],
+      "runtime_errors": [],
+      "original_panel_width_restored": true
+    },
+    "workflow_draft_library_and_runs_preserved": true,
+    "installed_code_matches_reviewed_source": true,
+    "not_live_verified": [
+      "Remote-machine shutdown (automated coverage only).",
+      "Other agent CLIs.",
+      "Physical tab-drag gestures (identity transitions covered by automated tests)."
+    ]
   }
 }
