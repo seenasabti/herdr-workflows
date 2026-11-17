@@ -576,23 +576,24 @@ export default class Workflows extends View {
     const t = theme(), errors = validate(this.w, this.agents);
     const deletion = this.runner.deletion(this.w.id);
     const unfinished = latest && !latest.cancelled && latest.steps.some(s => activeStates.includes(s.status) || ["failed", "timeout"].includes(s.status));
-    if (this.mode === "runs") return v_flex().p(12).gap(8).flex_none().border_t_1().border_color(t.border)
-      .child(button("back-build", "Back to builder", () => { this.mode = "edit"; }, { glyph: "step" }).w_full())
-      .child(div().text_center().text_size(10.5).text_color(t.dim).child("Runs continue with this panel closed."));
+    if (this.mode === "runs") return h_flex().h(48).px(12).py(8).gap(10).items_center().flex_none().border_t_1().border_color(t.border)
+      .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).tooltip("Runs continue with this panel closed.").child("Runs keep going"))
+      .child(button("back-build", "Back to builder", () => { this.mode = "edit"; }, { glyph: "step", small: true }).h(30));
     const firstIncomplete = this.w.steps.find(s => !s.prompt.trim() || !s.agent || !s.name.trim());
     const readiness = deletion ? deletion.state === "failed" ? "Agent cleanup needs attention" : "Stopping and removing workflow agents…" : this.refreshing ? "Checking agents…" : unfinished ? "This workflow has an unfinished run" : errors.length ? firstIncomplete ? `Finish setting up ${firstIncomplete.name || "your step"}` : "Check workflow settings" : `${this.w.steps.length} ${this.w.steps.length === 1 ? "step" : "steps"} · Ready to run`;
     const folder = focused()?.cwd || active?.folder;
-    return v_flex().p(12).gap(9).flex_none().bg(t.chrome).border_t_1().border_color(t.border)
-      .when(Boolean(this.w.steps.length), el => el.child(h_flex().gap(6).items_center().text_size(10.5).text_color(t.muted)
-        .child(div().size(5).rounded(3).bg(!errors.length && !this.refreshing ? t.done : t.dim))
-        .child(div().flex_1().min_w(0).truncate().child(readiness))))
+    return h_flex().id("wf-footer").h(48).px(12).py(8).gap(10).items_center().flex_none().bg(t.chrome).border_t_1().border_color(t.border)
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(h_flex().min_w(0).gap(5).items_center().text_color(t.muted).tooltip(folder || "Choose a Herdr space")
+          .child(icon("folder", 11)).child(div().flex_1().min_w(0).truncate().text_size(11).line_height(1.2).child(active ? `Runs in ${active.name}` : "Choose a space to run")))
+        .when(Boolean(this.w.steps.length), el => el.child(h_flex().min_w(0).gap(5).items_center().text_size(10).line_height(1.2).text_color(t.dim).tooltip(readiness)
+          .child(div().size(5).flex_none().rounded(3).bg(!errors.length && !this.refreshing ? t.done : t.dim))
+          .child(div().flex_1().min_w(0).truncate().child(readiness)))))
       .child(button("run", deletion ? deletion.state === "failed" ? "Retry delete" : "Deleting agents…" : unfinished ? "View run" : "Run workflow", cx => {
         if (deletion) this.deleteWorkflow(this.w.id, cx);
         else if (unfinished) { this.mode = "runs"; this.expanded[latest.id] = true; }
         else { if (firstIncomplete) this.select(firstIncomplete.id); this.start(cx); }
-      }, { glyph: deletion ? "trash" : unfinished ? "activity" : "play", kind: deletion ? "danger" : "primary", disabled: deletion ? deletion.state !== "failed" : this.refreshing || !active || !this.w.steps.length, hint: deletion ? "Delete this workflow and all of its agent sessions" : unfinished ? "Open this workflow’s unfinished run" : "Run one step at a time in the selected space" }).w_full().h(36))
-      .child(h_flex().gap(5).items_center().justify_center().text_color(t.dim).tooltip(folder || "Choose a Herdr space")
-        .child(icon("folder", 11)).child(div().min_w(0).truncate().text_size(10.5).child(active ? `Runs in ${active.name}` : "Choose a space to run")));
+      }, { glyph: deletion ? "trash" : unfinished ? "activity" : "play", small: true, kind: deletion ? "danger" : "primary", disabled: deletion ? deletion.state !== "failed" : this.refreshing || !active || !this.w.steps.length, hint: deletion ? "Delete this workflow and all of its agent sessions" : unfinished ? "Open this workflow’s unfinished run" : "Run one step at a time in the selected space" }).h(30).px(10));
   }
   builder(serious, all, latest, cx) {
     if (this.host.detached()) return v_flex().flex_1().min_h(0).min_w(0)

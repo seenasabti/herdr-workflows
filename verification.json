@@ -661,5 +661,23 @@
     "not_live_verified": [
       "automated pointer dragging of floating header"
     ]
+  },
+  "compact_footer_1_9_1": {
+    "native_checks": "source and installed passed",
+    "footer_height_px": 48,
+    "button_height_px": 30,
+    "live_views_inspected": [
+      "Build at original panel width",
+      "Build at 280px",
+      "Activity at 280px"
+    ],
+    "run_button_and_status_visible": true,
+    "draft_library_and_runs_preserved": true,
+    "run_behavior_changed": false,
+    "screenshots": [
+      "/tmp/workflows-footer-compact.png",
+      "/tmp/workflows-footer-compact-280.png",
+      "/tmp/workflows-footer-activity-280.png"
+    ]
   }
 }
