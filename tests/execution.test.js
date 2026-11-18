@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { catalogModels, configuredModel, executionOptions, applyExecutionArgs } from '../mods/herdr-workflows/execution.js';
+import { catalogModels, configuredModel, executionOptions, applyExecutionArgs, codexSubagentFeature } from '../mods/herdr-workflows/execution.js';
 import { argvFor, validate } from '../mods/herdr-workflows/graph.js';
 
 const models = catalogModels({ models: [
@@ -51,4 +51,20 @@ test('default model metadata respects explicit launcher model and avoids assumin
   assert.equal(configuredModel(config, ['codex', '--model', 'light']), 'light');
   assert.equal(configuredModel(config, ['codex', '-p', 'other-profile']), '');
   assert.equal(configuredModel('model = \'light\'', ['codex']), 'light');
+});
+
+test('Codex enables an advertised subagent feature per launch, independently of tuning', () => {
+  const old = 'multi_agent    experimental    false';
+  assert.equal(codexSubagentFeature(old + '\nmulti_agent_v2     stable   false'), 'multi_agent_v2');
+  assert.equal(codexSubagentFeature(old + '\nmulti_agent_v2     under development    false'), 'multi_agent');
+  assert.equal(codexSubagentFeature('multi_agent removed true\nmulti_agent_v2_dynamic_tools stable true'), null);
+  const cap = { ...agent, subagentFeature: 'multi_agent_v2' };
+  assert.deepEqual(argvFor(agent, '', cap), [...agent.run, '--config', 'features.multi_agent_v2=true']);
+  assert.deepEqual(argvFor(agent, 'deep', cap, { reasoningEffort: 'low' }),
+    [...agent.run, '--model', 'deep', '--config', 'features.multi_agent_v2=true', '--config', 'model_reasoning_effort="low"']);
+  for (const flags of [['--disable', 'multi_agent_v2'], ['--enable=multi_agent'], ['--config=features.multi_agent_v2=false'], ['-c=features.multi_agent_v2=false'], ['-c', 'features.multi_agent = false']]) {
+    const run = [...agent.run, ...flags];
+    assert.deepEqual(argvFor({ ...agent, run }, '', cap), run);
+  }
+  assert.deepEqual(argvFor({ key: 'other', run: ['other'] }, '', { subagentFeature: 'multi_agent_v2' }), ['other']);
 });

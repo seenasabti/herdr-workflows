@@ -6,13 +6,49 @@ The helper accepts a UTF-8 JSON object containing exactly `name` and `steps`. Th
 
 A step receives its own prompt, runtime task framing and the selected context from its direct `upstream` parents. It does not inherit the workflow creator's conversation, this skill, sibling sessions or all transitive ancestors. State the project, overall outcome and that step's requirements in every prompt. The runtime's framing explains the assigned step and available handoffs; do not require an executor to navigate Herdr or guess internal result paths.
 
+For example, two read-only walkthroughs named `setup` and `reviews` can each have `"upstream": []`. Give `decide` the parents `["setup", "reviews"]` so it receives both saved results. If a shared discovery step supplies necessary input, give both walkthroughs that same parent. Up to four ready nodes per run can work concurrently. List order gives priority when slots are full. Use dependencies for overlapping write scopes, shared mutable resources and requested sequencing.
+
+A running step may use subagents at its discretion within its own task, permissions, budget and time limit. The runtime supplies this instruction for all step agents. A helper reports to the step agent, which verifies its evidence, handles failures and publishes the combined result. Use native subagent tools when available, or direct parent-linked Herdr Core helpers on the same machine. A CLI without either option can do the work itself. Capture a user's solo-work requirement in the applicable step prompt. Delegation requires no extra workflow fields, graph nodes or reasoning tier.
+
 Parent context is an excerpt, roughly 7,000 characters per parent and 24,000 total. These are bounds, not promised space for a full report; `upstreamContext` does not make an indirect ancestor's output available. For a join that needs separate audits, include each audit in `upstream`. If a step instead needs complete evidence in files, specify the producer's project-relative output paths and the consumer's explicit reads, with dependencies ensuring those files exist.
 
-On new runs, the runtime captures the step's final reply outside the repository. Use that reply for analysis findings and concise handoffs without adding report files or editing project status. A handoff should foreground the conclusions, evidence references, checks and open questions needed downstream; it need not repeat the entire final deliverable. If full evidence cannot fit in bounded context, intentionally assign accessible shared-worktree files rather than assuming automatic context is complete. Creating such artifacts is an output choice, not a requirement of analysis workflows. Keep analysis, review and implementation scopes explicit.
+On new runs, every agent CLI receives a concrete result-file path outside the repository. The executor must save its complete deliverable there using the runtime's attempt-specific envelope before finishing; the terminal and final chat reply are not the result transport. The runner validates both task completion and the result file before releasing dependencies. Writing this generated result does not authorize edits to project code or status files. Keep analysis, review and implementation scopes explicit.
+
+Begin the saved result with a compact transfer summary of conclusions, evidence references, checks and open questions needed downstream. Parent excerpts remain bounded, but runtime context also supplies the complete parent result-file path for omitted details. Additional requested artifacts can use explicit shared-worktree paths; do not invent internal result paths or require agents to inspect Herdr's UI or provider logs.
+
+A missing result pauses new launches while agents already running can finish. Recapture retries collection without executing the task again. Do not design a join around silently reconstructing missing audits. Its required evidence should arrive from every direct producer, with any intentionally unverified checks clearly identified in that producer's handoff.
+
+## Execution selection
+
+Choose execution settings per step before submitting the definition. Honor the user's explicit model, agent, speed, effort and budget choices first. Otherwise use balanced cost and quality: a capable everyday model for bounded work, a stronger reasoning model for difficult debugging, architecture, high-consequence reviews or synthesis across conflicting evidence, and a model with verified visual/computer-use strengths for browser-heavy inspection. Consult current installed model descriptions rather than hardcoding a model-name hierarchy. The same settings can suit several steps; variation is useful only when their demands differ.
+
+Inspect `herdr-app ls` or the installed CLI to confirm agent availability. The Workflows panel's normalized capabilities are stored read-only under `herdr-workflows.agents.v1` in `$HERDR_APP_HOME/shared.json` (default `~/.config/herdr-app`). Read only that entry, for example:
+
+```sh
+python3 - <<'PY'
+import json, os
+from pathlib import Path
+app = Path(os.environ.get("HERDR_APP_HOME", str(Path.home() / ".config/herdr-app")))
+state = json.loads((app / "shared.json").read_text())
+print(json.dumps(state.get("herdr-workflows.agents.v1", {}), indent=2))
+PY
+```
+
+Use the intended machine's entry (`""` means local). If it is missing or stale, refresh agent discovery with `herdr-app do herdr-workflows.refresh` in that machine's active Herdr space, then re-read its capabilities after discovery finishes. Command delivery alone does not confirm discovery finished. Discovery and capability reads do not start a workflow. For Codex, current suitability descriptions are also in `$CODEX_HOME/models_cache.json` (default `~/.codex/models_cache.json`); use descriptions only for IDs present in the verified runtime catalog. Do not dump unrelated configuration or shared state.
+
+| Setting | Selection rule |
+| --- | --- |
+| `model` | Select an exact supported catalog ID suitable for the task, and set `modelMode: "catalog"`. Preserve a requested custom ID with `modelMode: "custom"` only when the installed CLI supports a model argument. A CLI without a supported model flag must use its configured model. |
+| `speed` | Set an explicit supported tier. Standard (`"default"` for Codex) is the balanced choice for background or long-running steps. Fast (`"priority"`) suits short interactive iterations, tight turnaround or a user request for speed when the extra usage is justified. Use higher-usage tiers only when their latency benefit fits the task and budget. Speed changes processing latency; it does not replace reasoning effort. |
+| `reasoningEffort` | Start with low for mechanical inventory/extraction, medium for bounded implementation or straightforward audits, and high for difficult diagnosis, security-sensitive review or substantive synthesis. Reserve extra-high or maximum effort for exceptional complexity. Use the nearest appropriate level actually supported by the chosen model. Optional subagents are available independently of reasoning effort. Choose an automatic-delegation tier only when its extra cost and behavior suit the task and the user’s preferences. |
+
+Validate every combination against the installed adapter: the agent must be installed and accept explicit model selection; efforts must occur in the selected model's `reasoningLevels`. For the current Codex adapter, Standard is supported, Fast additionally requires `fastFeature` and the model's `priority` speed, and Ultrafast requires `ultrafastFeature` and the model's `ultrafast` speed. Use canonical tier IDs rather than display labels. A catalog entry alone does not prove the installed CLI can pass every option. When the adapter exposes only default speed or effort, leave that unsupported field empty and explain why. If a requested option is unavailable, report it rather than silently substituting another.
+
+Before saving, check that every step contains its supported explicit choices, or has a justified default fallback. Keep selection rationale in the user-facing creation summary; the definition schema has no rationale field. Do not change global CLI defaults or run agents to test these selections. The runner validates settings again when the user starts the workflow.
 
 ## Concrete implementation example
 
-This example assumes inspection found Taskboard's task-list component and the package commands shown. Adapt paths and checks to the actual project; carry the actual feature requirements into both implementation and review prompts.
+This example assumes inspection found Taskboard's task-list component and the package commands shown. Adapt paths and checks to the actual project; carry the actual feature requirements into both implementation and review prompts. The examples below omit machine-specific execution choices to keep them portable; populate each step's model, speed and effort from the verified catalog before submitting.
 
 ```json
 {
@@ -43,7 +79,7 @@ This example assumes inspection found Taskboard's task-list component and the pa
 
 ## Analysis-only example
 
-A narrow analysis can be one step. Its deliverable can be the final reply; neither a code change nor a repository report file is needed.
+A narrow analysis can be one step. Its assessment can go directly into the runtime result file while the repository stays untouched.
 
 ```json
 {
@@ -53,7 +89,7 @@ A narrow analysis can be one step. Its deliverable can be the final reply; neith
       "id": "assess",
       "name": "Assess filter usability",
       "agent": "codex",
-      "prompt": "Project: Taskboard, a React/TypeScript task-list app. Outcome: assess whether users can discover and understand its completed-task filter. Analysis only: read project instructions, src/tasks/TaskList.tsx, its styles and tests; do not modify the repository. If an existing local preview and browser tools are available, inspect the labelled checkbox, keyboard focus, filtered/unfiltered empty states and narrow layout. Do not install tooling or change live data. Return a concise usability assessment with prioritized findings, route or file:line evidence, expected versus observed behavior, impact, scoped recommendations and verification criteria. Distinguish browser observations from source-based concerns and list checks that could not run. This is expert analysis, not measured user research. Deliver findings in your final reply; do not create a workflow or implement fixes.",
+      "prompt": "Project: Taskboard, a React/TypeScript task-list app. Outcome: assess whether users can discover and understand its completed-task filter. Analysis only: read project instructions, src/tasks/TaskList.tsx, its styles and tests; do not modify the repository. If an existing local preview and browser tools are available, inspect the labelled checkbox, keyboard focus, filtered/unfiltered empty states and narrow layout. Do not install tooling or change live data. Return a concise usability assessment with prioritized findings, route or file:line evidence, expected versus observed behavior, impact, scoped recommendations and verification criteria. Distinguish browser observations from source-based concerns and list checks that could not run. This is expert analysis, not measured user research. Save the findings in the step result and summarize them in your final reply. Keep the repository unchanged.",
       "upstream": [],
       "timeout": 20
     }

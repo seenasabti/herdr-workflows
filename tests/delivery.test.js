@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 registerHooks({ resolve(specifier, context, next) {
   return specifier === 'herdr' ? { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true } : next(specifier, context);
 } });
-const { reset, state } = await import('./herdr-stub.js');
+const { reset, saveAgentResult, state } = await import('./herdr-stub.js');
 const { Runner, DELETIONS } = await import('../mods/herdr-workflows/runner.js');
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'] }];
 const definition = { id: 'delivery-workflow', name: 'Delivery check', steps: ['a', 'b'].map((id, i) => ({ id, name: id, agent: 'codex', model: '', prompt: 'TASK ' + id, upstream: i ? ['a'] : [], upstreamContext: 'off', timeout: 40 })) };
@@ -17,7 +17,7 @@ function context() {
   return { cx, pending, pauses, async flush() { while (pending.length) await Promise.all(pending.splice(0)); } };
 }
 function fixture(options = {}, workflow = definition) {
-  const calls = [], records = new Map();
+  const calls = [], records = new Map(), delivered = [];
   let waits = 0, sends = 0, tabs = 0;
   reset(async (cmd, args, settings) => {
     calls.push({ cmd, args, settings });
@@ -34,14 +34,17 @@ function fixture(options = {}, workflow = definition) {
     if (args[0] === 'wait') return options.wait ? options.wait(++waits, args, settings) : (waits++, ready());
     if (args[0] === 'read') return { code: 0, stdout: records.get(args.at(-1))?.output ?? '', stderr: '' };
     if (args[0] === 'send') {
-      const tag = args.at(-1).match(/^Handoff tag: ("[^\n]+")$/m);
-      if (tag) records.get(args.at(-2)).output = `HERDR_HANDOFF_BEGIN_${JSON.parse(tag[1])}\nTask completed.\nHERDR_HANDOFF_END_${JSON.parse(tag[1])}`;
-      return options.send ? options.send(++sends, args, settings) : (sends++, result({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } }));
+      const response = options.send ? await options.send(++sends, args, settings) : (sends++, result({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } }));
+      if (response.code === 0 && Number.isFinite(JSON.parse(response.stdout).turn)) {
+        delivered.push(args.at(-1));
+        if (args.at(-1).includes('Handoff tag:')) records.get(args.at(-2)).output = saveAgentResult(args.at(-1), 'Task completed.');
+      }
+      return response;
     }
     assert.fail('Unexpected command ' + args.join(' '));
   });
   const runner = new Runner(), run = runner.start(workflow, agents), ctx = context();
-  return { runner, run, calls, records, ...ctx, counts: () => ({ waits, sends, tabs }) };
+  return { runner, run, calls, records, delivered, ...ctx, counts: () => ({ waits, sends, tabs }) };
 }
 
 for (const stream of ['stderr', 'stdout']) test(`a structured zero-input ${stream} rejection re-waits and delivers once in the same tab`, async () => {
@@ -58,6 +61,39 @@ for (const stream of ['stderr', 'stdout']) test(`a structured zero-input ${strea
   const firstSend = f.calls.indexOf(sendCalls[0]), nextWait = f.calls.findIndex((call, i) => i > firstSend && call.args[0] === 'wait');
   assert.ok(nextWait > firstSend && nextWait < f.calls.indexOf(sendCalls[1]));
   assert.deepEqual(f.pauses, [150]);
+});
+
+const unsettled = (overrides = {}) => rejected('stderr', {
+  kind: 'unavailable', message: 't1 is still starting: its output has not settled',
+  hint: 'nothing was typed; check hc read t1, then retry', ...overrides
+});
+
+test('startup output can take several checks to settle before exactly one prompt is delivered in the original tab', async t => {
+  let now = 100000;
+  t.mock.method(Date, 'now', () => now);
+  const f = fixture({ send: count => {
+    now += 5000;
+    return count <= 5 ? unsettled() : result({ turn: 5, wait: { ended: true, reason: 'status', status: 'done', turn: 6 } });
+  } });
+  f.runner.tick(f.cx); await f.flush();
+  assert.deepEqual(f.counts(), { waits: 6, sends: 6, tabs: 1 });
+  assert.equal(f.delivered.length, 1);
+  const sends = f.calls.filter(call => call.args[0] === 'send').map(call => call.args);
+  assert.ok(sends.every(args => args.at(-2) === 't1' && args.at(-1) === sends[0].at(-1) && args[2] === 'idle'));
+  assert.equal(f.runner.get(f.run.id).steps[0].submittedTurn, 5);
+  assert.deepEqual(f.runner.get(f.run.id).steps.map(s => s.status), ['complete', 'queued']);
+});
+
+test('a continuously redrawing CLI stops at the shared startup deadline', async t => {
+  let now = 100000;
+  t.mock.method(Date, 'now', () => now);
+  const f = fixture({ send: () => { now += 10000; return unsettled(); } });
+  f.runner.tick(f.cx); await f.flush();
+  assert.deepEqual(f.counts(), { waits: 6, sends: 6, tabs: 1 });
+  const step = f.runner.get(f.run.id).steps[0];
+  assert.equal(step.submittedTurn, undefined);
+  assert.match(step.detail, /within 60 seconds/);
+  assert.deepEqual(f.runner.get(f.run.id).steps.map(s => s.status), ['failed', 'queued']);
 });
 
 test('repeated verified zero-input rejections have a finite retry cap and hold dependents', async () => {
@@ -95,6 +131,10 @@ test('a structured blocked delivery error keeps its human-readable message out o
 });
 
 for (const [label, response] of [
+  ['settle refusal without its zero-input guarantee', unsettled({ hint: undefined })],
+  ['settle refusal that names another terminal', unsettled({ message: 't2 is still starting: its output has not settled' })],
+  ['a different unavailable send', unsettled({ message: 'Connection was interrupted' })],
+  ['unverified startup advice', unsettled({ hint: 'check the terminal, then retry' })],
   ['missing zero-input guarantee', rejected('stderr', { hint: undefined })],
   ['different error kind', rejected('stderr', { kind: 'delivery_failed' })],
   ['ambiguous hint', rejected('stderr', { hint: 'prompt may have been typed' })],
@@ -160,11 +200,11 @@ test('the original step budget takes precedence over another delivery retry', as
 });
 
 test('a startup done transition cannot complete the step before its own submitted turn advances', async () => {
-  const f = fixture({ wait: count => ready(count === 1 ? 'done' : 'idle', 9), send: count => count === 1 ? rejected() : result({ turn: 9, wait: { ended: true, reason: 'status', status: 'idle', turn: 9 } }) });
+  const f = fixture({ wait: count => ready(count === 1 ? 'done' : 'idle', count > 2 ? 10 : 9), send: count => count === 1 ? rejected() : result({ turn: 9, wait: { ended: true, reason: 'status', status: 'idle', turn: 9 } }) });
   f.runner.tick(f.cx); await f.flush();
   assert.deepEqual(f.runner.get(f.run.id).steps.map(s => s.status), ['running', 'queued']);
   assert.equal(f.counts().tabs, 1); assert.equal(f.runner.get(f.run.id).steps[0].submittedTurn, 9);
-  f.runner.accept(f.run.id, 'a', { ended: true, reason: 'status', status: 'idle', turn: 10 }, 9, f.cx);
+  f.runner.tick(f.cx);
   await f.flush();
   assert.equal(f.runner.get(f.run.id).steps[0].status, 'complete');
 });

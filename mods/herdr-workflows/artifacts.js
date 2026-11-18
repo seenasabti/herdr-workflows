@@ -27,19 +27,22 @@ export function rememberArtifacts(run) {
   const owners = shared(OWNERSHIP) ?? {}, entries = owners[run.workflow] ?? [];
   const index = entries.findIndex(r => r.id === run.id && (r.machine ?? null) === (run.machine ?? null));
   const entry = { ...(index < 0 ? {} : entries[index]), id: run.id, machine: run.machine ?? null, folder: run.folder,
+    ...(run.resultStore ? { resultStore: { ...run.resultStore } } : {}),
     ...(run.artifactStore ? { artifactStore: { ...run.artifactStore } } : {}) };
   if (index < 0) entries.push(entry); else entries[index] = entry;
   owners[run.workflow] = entries; setShared(OWNERSHIP, owners);
 }
 export function artifactLocations(previous = [], records = []) {
   const result = new Map();
-  for (const r of [...previous, ...records]) {
+  const locations = [...previous, ...records].flatMap(r => r.resultStore ? [r, { ...r, artifactStore: r.resultStore, resultStore: undefined }] : [r]);
+  for (const r of locations) {
     const id = r.run ?? r.id;
     const kind = r.kind ?? r.artifactStore?.kind ?? "worktree";
     const folder = r.kind ? r.folder : r.artifactStore?.folder ?? r.folder;
     if (typeof id !== "string" || !id || typeof folder !== "string" || !folder) continue;
     const namespace = r.namespace ?? r.artifactStore?.namespace ?? "workflows";
-    const location = { run: id, kind, namespace, machine: kind === "appdata" ? null : r.machine ?? null, folder, relative: runDirectory(id, kind, namespace) };
+    const machine = r.kind ? r.machine ?? null : r.artifactStore?.machine ?? (kind === "appdata" ? null : r.machine ?? null);
+    const location = { run: id, kind, namespace, machine, folder, relative: runDirectory(id, kind, namespace) };
     const key = JSON.stringify([location.kind, location.namespace, location.machine, location.folder, id]);
     result.set(key, { ...location, ...(!result.has(key) && r.cleaned ? { cleaned: true, removed: r.removed ?? 0 } : result.get(key)?.cleaned ? { cleaned: true, removed: result.get(key).removed } : {}) });
   }
@@ -117,11 +120,11 @@ for entry in ./*; do
   if [ ! -d "$entry" ]; then continue; fi
   cd -- "$entry"
   if [ "$(pwd -P)" != "$expected/$name" ]; then echo 'Workflow step notes path changed during cleanup' >&2; exit 2; fi
-  for note in ./attempt-*.md; do
+  for note in ./attempt-*.md ./attempt-*-result.md.tmp; do
     if [ ! -e "$note" ] && [ ! -L "$note" ]; then continue; fi
     number=\${note#./attempt-}
-    number=\${number%.md}
-    case "$number" in *-agent) number=\${number%-agent};; *-handoff) number=\${number%-handoff};; *-completed) number=\${number%-completed};; esac
+    case "$number" in *.md.tmp) number=\${number%.md.tmp};; *.md) number=\${number%.md};; esac
+    case "$number" in *-timeout-result) number=\${number%-timeout-result};; *-result) number=\${number%-result};; *-agent) number=\${number%-agent};; *-handoff) number=\${number%-handoff};; *-completed) number=\${number%-completed};; esac
     case "$number" in ''|0*|*[!0-9]*) continue;; esac
     if [ -d "$note" ] && [ ! -L "$note" ]; then echo 'A generated notes filename is a directory; inspect it before Retry delete' >&2; exit 2; fi
     rm -f -- "$note"
@@ -144,7 +147,7 @@ export async function removeArtifactNotes(location, preserveDirectories = false)
   if (typeof location.run !== "string" || !location.run || typeof location.folder !== "string" || !/^(\/|[a-zA-Z]:[\\/]|\\\\)/.test(location.folder)) throw new Error("The workflow notes worktree is not an absolute path.");
   const kind = location.kind ?? "worktree";
   if (!["appdata", "worktree"].includes(kind)) throw new Error("Unknown workflow notes storage kind.");
-  const result = await exec("sh", ["-c", REMOVE_NOTES, "herdr-workflows-note-cleanup", location.folder, runDirectory(location.run, kind, location.namespace), preserveDirectories ? "1" : "0", kind], { on: kind === "appdata" ? null : location.machine ?? null, timeout: 10000 });
+  const result = await exec("sh", ["-c", REMOVE_NOTES, "herdr-workflows-note-cleanup", location.folder, runDirectory(location.run, kind, location.namespace), preserveDirectories ? "1" : "0", kind], { on: location.machine ?? null, timeout: 10000 });
   if (result.code !== 0) throw new Error(result.stderr || `Could not remove workflow notes in ${location.folder}.`);
   return JSON.parse(result.stdout.trim());
 }

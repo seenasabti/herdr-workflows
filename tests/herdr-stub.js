@@ -3,8 +3,28 @@ export const files = new Map();
 export const uiActions = [];
 export let handler = async () => { throw new Error('Unexpected exec'); };
 const defaultLayout = () => ({ id: 'panel', hidden: false, children: [{ id: 'panel-body', active: 'herdr-workflows' }] });
-let terminalSnapshot = [], machineSnapshot = [{ name: null, layout: 'ready' }], layoutSnapshot = defaultLayout();
-export function reset(h) { state.clear(); files.clear(); uiActions.length = 0; handler = h; terminalSnapshot = []; machineSnapshot = [{ name: null, layout: 'ready' }]; layoutSnapshot = defaultLayout(); }
+let terminalSnapshot = [], machineSnapshot = [{ name: null, layout: 'ready' }], layoutSnapshot = defaultLayout(), fileReader = null;
+export function reset(h, { coreChildWait = false } = {}) {
+  state.clear(); files.clear(); uiActions.length = 0;
+  const latest = new Map();
+  const checkingParent = new Set();
+  const response = data => ({ code: 0, stdout: JSON.stringify(data), stderr: '' });
+  handler = async (cmd, args, options) => {
+    if (coreChildWait || cmd !== 'hc') return h(cmd, args, options);
+    if (args[0] === 'wait' && args.includes('--children')) {
+      checkingParent.add(args[1]);
+      return response({ terminal: args[1], ended: true, reason: 'children', children: [] });
+    }
+    if (args[0] === 'wait' && checkingParent.delete(args[1]) && args.at(-1) === '1' && latest.has(args[1])) return response(latest.get(args[1]));
+    const result = await h(cmd, args, options);
+    if (result?.code === 0 && ['send', 'wait'].includes(args[0])) {
+      const reply = JSON.parse(result.stdout);
+      if (args[0] === 'wait') latest.set(args[1], reply);
+      else if (reply?.wait) latest.set(args.at(-2), reply.wait);
+    }
+    return result;
+  };
+  terminalSnapshot = []; machineSnapshot = [{ name: null, layout: 'ready' }]; layoutSnapshot = defaultLayout(); fileReader = null; }
 export function setTerminals(value) { terminalSnapshot = value; }
 export function setMachines(value) { machineSnapshot = value; }
 export const exec = (...args) => handler(...args);
@@ -17,7 +37,17 @@ export const panes = () => [];
 export const terminals = () => structuredClone(terminalSnapshot);
 export const machines = () => structuredClone(machineSnapshot);
 export const knownAgents = async () => [];
-export const readTextFile = async path => files.get(path) ?? null;
+export const readTextFile = async (path, options) => fileReader ? fileReader(path, options) : files.get(path) ?? null;
+export const setFileReader = reader => { fileReader = reader; };
+// Simulate a CLI honoring the runtime's output contract. Test bodies supply
+// the actual findings; the fake terminal can independently omit all of them.
+export function saveAgentResult(prompt, body, changedPaths) {
+  const tag = JSON.parse(/^Handoff tag: ("[^\n]+")$/m.exec(prompt)[1]);
+  const framed = `HERDR_HANDOFF_BEGIN_${tag}\n${body}\nHERDR_HANDOFF_END_${tag}`;
+  const result = /^Result file: ("[^\n]+")$/m.exec(prompt);
+  if (result) files.set(JSON.parse(result[1]), changedPaths === undefined ? framed : framed + `\nHERDR_CHANGED_FILES_${tag} ${JSON.stringify(changedPaths)}`);
+  return framed;
+}
 let fileWriter = null;
 export const setFileWriter = writer => { fileWriter = writer; };
 export const writeTextFile = async (path, text, expected) => {

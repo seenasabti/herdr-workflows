@@ -17,7 +17,7 @@
     "steps": [
       {
         "id": "a",
-        "name": "A \u00b7 write marker",
+        "name": "A · write marker",
         "model": "gpt-6.1-sol",
         "argv": [
           "codex",
@@ -45,7 +45,7 @@
       },
       {
         "id": "b",
-        "name": "B \u00b7 inspect marker",
+        "name": "B · inspect marker",
         "model": "gpt-6.1-terra",
         "argv": [
           "codex",
@@ -198,7 +198,7 @@
       "run": "mwjrgkfm0di3de",
       "stored_settings": [
         {
-          "name": "Fast \u00b7 Low",
+          "name": "Fast · Low",
           "model": "gpt-6.1-sol",
           "speed": "priority",
           "reasoningEffort": "low",
@@ -208,7 +208,7 @@
           "finished": 1794863628995
         },
         {
-          "name": "Standard \u00b7 High",
+          "name": "Standard · High",
           "model": "gpt-6.1-sol",
           "speed": "default",
           "reasoningEffort": "high",
@@ -334,7 +334,7 @@
     "native_check": "passed for source and installed mod",
     "cause": "Nodes within each row were forced into execution order, crossing independent paths.",
     "corrected": "Independent components have separate columns; branch rows follow parent and child connections.",
-    "regression": "Step 2 \u2192 Step 5 and Step 3 \u2192 Step 1 \u2192 Step 4 stay straight without changing execution priority.",
+    "regression": "Step 2 → Step 5 and Step 3 → Step 1 → Step 4 stay straight without changing execution priority.",
     "live_verified": {
       "steps": 7,
       "all_current_edges_vertical": true,
@@ -920,7 +920,7 @@
       "Completion can precede terminal rendering. Capture retries reads only, expands history to 4000 lines, and handles wrapped delimiters without accepting echoed instructions.",
       "New runs capture every requested deliverable, including the final analysis report. Actual findings and essential evidence precede method and coverage.",
       "Unavailable results and legacy viewport fallbacks are never promoted to substantive downstream summaries.",
-      "Join context reuses short parents\u2019 unused allowance while retaining the 24000-character total and 8500-character section caps."
+      "Join context reuses short parents’ unused allowance while retaining the 24000-character total and 8500-character section caps."
     ],
     "checks": {
       "javascript_tests_passed": 173,
@@ -1110,6 +1110,84 @@
     ],
     "limitations": [
       "Wheel dispatch is covered by the mod event-model harness. No physical mouse or trackpad gesture was injected into the desktop."
+    ]
+  },
+  "result_capture_recovery_1_14_0": {
+    "date": "2026-11-17",
+    "root_cause": "Rendered terminal output is not a durable completion record: virtualized replies can omit delimiters and scrolled viewports can show older activity. Missing capture was nevertheless treated as complete, releasing downstream steps.",
+    "changes": [
+      "Codex final replies are read from completed session records on the agent machine, honoring CODEX_HOME and matching the exact submitted prompt, worktree and attempt delimiter.",
+      "A completed tagged reply is kept separate from commentary, earlier turns, later unrelated turns, quoted tasks and ambiguous sessions. User clarification can continue a blocked task.",
+      "Missing results halt scheduling with result_missing. Recapture retries reads without another task send or fresh Git attribution.",
+      "Completed final steps can be rerun with current direct-parent results; previous attempt files remain intact.",
+      "Interrupted task retries retain their original cumulative file baseline. README and workflow input reference document the recovery contract."
+    ],
+    "checks": {
+      "javascript_tests_passed": 196,
+      "python_tests_passed": 8,
+      "native_source_check": "passed",
+      "native_installed_check": "passed",
+      "native_recovery_card_fixture": "passed",
+      "git_diff_check": "passed"
+    },
+    "live_recovery": {
+      "run": "mwkzn87z8lezkz",
+      "recaptured_steps": [
+        "map",
+        "setup",
+        "review",
+        "insights",
+        "access",
+        "synth"
+      ],
+      "recapture_task_sends": 0,
+      "original_file_change_records_preserved": true,
+      "parent_finding_ids_delivered_to_synthesis": 20,
+      "parent_context_truncations": 0,
+      "unavailable_parent_notices": 0,
+      "synthesis_attempt": 2,
+      "synthesis_status": "running"
+    },
+    "limitations": [
+      "Other agent CLIs retain terminal fallback; failure halts the run for recapture rather than silently releasing dependent work.",
+      "Codex session record format is validated locally against CLI 0.169.0; unavailable or incompatible records fall back to delimited terminal capture."
+    ],
+    "screenshot": "/tmp/herdr-result-recovery-live.png"
+  },
+  "durable_result_protocol_1_15_0": {
+    "date": "2026-11-17",
+    "scope": "All agent CLIs in every new run, including runs of existing saved workflow definitions.",
+    "cause": "Terminal screen reads were being used as a result transport. A virtualized or scrolled TUI can omit valid output; task completion was also accepted without a captured deliverable.",
+    "contract": [
+      "The runtime prepares a per-run, step, attempt result file on the agent host before delivery.",
+      "The agent saves the complete delimited result atomically outside the project.",
+      "Core turn completion and a validated current-attempt result file are both required. Missing output halts the run.",
+      "Complete parent result paths accompany bounded excerpts.",
+      "Timeout handoffs use a separate phase-tagged result file.",
+      "Remote input files and local archives have explicit ownership and cleanup.",
+      "Existing run snapshots retain their original protocol; provider-log and terminal fallback are limited to legacy runs."
+    ],
+    "checks": {
+      "javascript_tests_passed": 207,
+      "python_tests_passed": 8,
+      "native_mod_check": "passed",
+      "real_core_cli_fixtures": 3,
+      "model_calls": 0,
+      "terminal_reads_during_result_capture": 0,
+      "core_test_artifacts": "/var/folders/m4/vn8rrrzx2cd5_b05hx41yzdc0000gn/T/herdr-workflows-core-8N52XU",
+      "project_worktree_unchanged_during_core_test": true
+    },
+    "coverage": [
+      "CLI-independent file capture",
+      "missing, empty, partial and wrong-attempt envelopes",
+      "late atomic file promotion",
+      "Core completion required independently of the file",
+      "destination failure before agent launch",
+      "remote read/write/cleanup routing",
+      "timeout phase isolation",
+      "safe cleanup of result files and interrupted temporary writes",
+      "full result access beyond parent excerpt bounds",
+      "existing delivery, retry, cancellation and deletion regressions"
     ]
   }
 }

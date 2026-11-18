@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, v_resizable, resizable_panel, Button, Popover, ScrollHandle, Input, InputState, Textarea, TextareaState } from "gpui-base";
 import { shared, setShared, spaces, run, checking, nextCommand, readTextFile, appHome, focused, props } from "herdr";
-import { copy, uid, step, workflow, validate, ordered, isChain, reorderSteps, restoreRemovedStep, activeStates } from "./graph.js";
+import { copy, uid, step, workflow, validate, ordered, isChain, reorderSteps, restoreRemovedStep, activeStates, hasUnfinishedRun } from "./graph.js";
 import { executionOptions, normalizeSpeed, tuningSummary } from "./execution.js";
 import { Runner, RUNS, CAPS, LIBRARY, DRAFT, discover } from "./runner.js";
 import { workflowTheme, titles, icon, tint, colorFor, statusIcon, badge, button, label, hint, section, runStatus } from "./ui.js";
@@ -95,6 +95,8 @@ export default class Workflows extends View {
             const key = command.slice(8); this.mode = "runs"; this.menu = null; this.expanded[key.split("/")[0]] = true; this.expandedReports[key + "/handoff"] = true;
           }
           else if (command.startsWith("retry-stop:")) { const [id, sid] = command.slice(11).split("/"); this.runner.stopTimedOut(id, sid, cx, true); }
+          else if (command.startsWith("recapture:")) { const [id, sid] = command.slice(10).split("/"); this.runner.recapture(id, sid, cx); }
+          else if (command.startsWith("rerun:")) { const [id, sid] = command.slice(6).split("/"); this.runner.retry(id, sid, cx, true); }
           else if (command === "connections") this.connections = !this.connections;
           else if (command === "advanced") this.advanced = !this.advanced;
           else if (command === "starter") this.starter();
@@ -375,7 +377,7 @@ export default class Workflows extends View {
     };
     const upError = movement(-1), downError = movement(1);
     const canvas = graph ? nodeView(this, latest, this.canvasHeight ?? 200) : this.linearView(latest);
-    const toggle = (id, text, glyph) => button(`view-${id}`, text, () => this.setPresentation(id), { small: true, kind: "ghost", glyph: this.width >= 340 ? glyph : null, hint: id === "graph" ? "Graph view · connected nodes" : "List view · steps in run order" })
+    const toggle = (id, text, glyph) => button(`view-${id}`, text, () => this.setPresentation(id), { small: true, kind: "ghost", glyph: this.width >= 340 ? glyph : null, hint: id === "graph" ? "Graph view · connected nodes" : "List view · steps in dependency order" })
       .h(26).bg(this.presentation === id ? t.surface : t.canvas).border_color(this.presentation === id ? t.border : t.canvas)
       .text_color(this.presentation === id ? t.foreground : t.muted).selected(this.presentation === id);
     return v_flex().size_full().min_h(0).min_w(0).overflow_hidden().bg(t.canvas)
@@ -508,7 +510,7 @@ export default class Workflows extends View {
         .when(Boolean(this.advanced), el => el.child(v_flex().gap(7)
           .child(label("Step timeout"))
           .child(h_flex().gap(8).items_center().child(div().w(80).child(this.field("timeout"))).child(hint("minutes · 1–180")))
-          .child(hint("At the limit, saves a progress report, allows up to 30 seconds for agent handoff notes, then stops the agent and halts the workflow."))
+          .child(hint("At the limit, saves a progress report, allows up to 30 seconds for agent handoff notes, then stops that agent and pauses new launches."))
           .child(hint("Counts from launch, including time waiting for input. Retry uses the saved report. This is a runtime limit, not a dollar budget.")))));
   }
   reportBody(id, text) {
@@ -521,13 +523,14 @@ export default class Workflows extends View {
       .child(v_flex().id(id).h(ACTIVITY_TEXT_HEIGHT).min_h(0).min_w(0).flex_none().pr(18).overflow_y_scrollbar().mode("always")
         .child(div().w_full().min_w(0).flex_none().text_size(11).line_height(1.45).child(text)));
   }
-  runCard(r) {
+  runCard(r, all = this.runner.all()) {
     const t = workflowTheme(), status = runStatus(r), complete = r.steps.filter(s => s.status === "complete").length;
     const deletion = this.runner.deletion(r.workflow);
     const active = !["complete", "cancelled"].includes(status);
     const expanded = this.expanded[r.id] ?? active;
+    const canRerun = expanded && status === "complete" && !deletion && !hasUnfinishedRun(all, r.workflow, r.space, r.id);
     const date = new Date(r.created).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return v_flex().min_w(0).flex_none().rounded(10).border_1().border_color(["needs_input", "failed", "timing_out", "timeout"].includes(status) ? tint(t.border, t.blocked, 0.4) : t.border).bg(t.surface)
+    return v_flex().min_w(0).flex_none().rounded(10).border_1().border_color(["needs_input", "result_missing", "failed", "timing_out", "timeout"].includes(status) ? tint(t.border, t.blocked, 0.4) : t.border).bg(t.surface)
       .child(h_flex().items_start().min_w(0)
         .child(Button.new(`wf-run-${r.id}`).flex_1().min_w(0).p(12).gap(9).flex().items_start().rounded(9).text_color(t.foreground)
         .hover(el => el.bg(t.hover)).focus(el => el.bg(t.hover)).accessibility_label(`${r.name}: ${status}. ${expanded ? "Collapse" : "Expand"} run`)
@@ -548,11 +551,12 @@ export default class Workflows extends View {
           .child(icon("folder", 12)).child(div().min_w(0).truncate().text_size(10.5).child(r.folder)))
         .when(Boolean(r.cancelError), el => el.child(div().p(8).rounded(7).bg(tint(t.surface, t.blocked, 0.08)).text_color(t.blocked).text_size(11).child(r.cancelError)))
         .children(ordered(r.steps).map((s, i) => {
-          const attention = ["needs_input", "failed", "timing_out", "timeout"].includes(s.status);
+          const attention = ["needs_input", "result_missing", "failed", "timing_out", "timeout"].includes(s.status);
           const reportKey = `${r.id}/${s.id}`;
           const exists = this.tabExists(s, r);
-          const detail = s.status === "queued" ? s.upstream.length ? `Waiting for ${s.upstream.map(id => r.steps.find(x => x.id === id)?.name ?? "upstream step").join(" + ")}` : "Waiting for its turn"
-            : s.status === "complete" ? s.handoff?.summaryStatus === "unavailable" ? "Task complete; result unavailable. Open the tab to inspect its output." : [s.model || "Default model", tuningSummary(s)].filter(Boolean).join(" · ") : s.status === "running" ? "Working in its own tab" : s.status === "needs_input" ? "Open the tab to answer. Following steps will wait." : s.detail;
+          const prerequisites = s.upstream.map(id => r.steps.find(x => x.id === id)).filter(parent => parent && parent.status !== "complete");
+          const detail = s.status === "queued" ? prerequisites.length ? `Waiting for ${prerequisites.map(parent => parent.name).join(" + ")}` : "Queued to start"
+            : s.status === "complete" ? s.handoff?.summaryStatus === "unavailable" ? "Task complete; result unavailable. Open the tab to inspect its output." : [s.model || "Default model", tuningSummary(s)].filter(Boolean).join(" · ") : s.status === "running" ? "Working in its own tab" : s.status === "needs_input" ? "Open the tab to answer. Dependent steps will wait." : s.detail;
           return v_flex().flex_none().gap(7).pt(10).border_t_1().border_color(t.border)
             .child(h_flex().gap(7).items_center()
               .child(div().size(21).flex_none().flex().items_center().justify_center().rounded(6).bg(t.raised).text_color(t.muted).text_size(10).child(String(i + 1)))
@@ -566,8 +570,10 @@ export default class Workflows extends View {
               .when(!exists && Boolean(s.tab), el => el.child(div().py(4).text_size(10.5).text_color(t.dim).child("Tab closed")))
               .when(Boolean(s.checkpoint), el => el.child(button(`report-${r.id}-${s.id}`, this.expandedReports[reportKey] ? "Hide report" : "Report", () => { this.expandedReports[reportKey] = !this.expandedReports[reportKey]; }, { small: true, glyph: "prompt", hint: "View the saved progress report and handoff notes" })))
               .when(Boolean(s.handoff), el => el.child(button(`handoff-${r.id}-${s.id}`, this.expandedReports[reportKey + "/handoff"] ? r.captureResults ? "Hide result" : "Hide handoff" : r.captureResults ? "Result" : "Handoff", () => { this.expandedReports[reportKey + "/handoff"] = !this.expandedReports[reportKey + "/handoff"]; }, { small: true, glyph: "prompt", hint: "View this step’s captured output, handoff and observed file changes" })))
+              .when(!r.cancelled && (s.status === "result_missing" || s.status === "complete" && s.handoff?.summaryStatus === "unavailable"), el => el.child(button(`recapture-${r.id}-${s.id}`, "Recapture result", cx => this.runner.recapture(r.id, s.id, cx), { small: true, glyph: "refresh", kind: "primary", hint: "Recover the completed reply without rerunning the task" })))
+              .when(canRerun && !r.steps.some(step => step.upstream.includes(s.id)), el => el.child(button(`rerun-${r.id}-${s.id}`, "Rerun step", cx => this.runner.retry(r.id, s.id, cx, true), { small: true, glyph: "refresh", disabled: this.runner.isBusy(r.id, s.id), hint: "Run this final step again with current parent results; preserve the previous result file" })))
               .when(!r.cancelled && s.status === "timing_out" && Boolean(s.timeoutError), el => el.child(button(`retry-stop-${r.id}-${s.id}`, "Retry stop", cx => this.runner.stopTimedOut(r.id, s.id, cx, true), { small: true, glyph: "stop", kind: "danger" })))
-              .when(!r.cancelled && (["failed", "timeout"].includes(s.status) || s.status === "needs_input" && s.submittedTurn == null), el => el.child(button(`retry-${r.id}-${s.id}`, "Retry step", cx => this.runner.retry(r.id, s.id, cx), { small: true, glyph: "refresh", disabled: this.runner.busy.has(r.id), hint: s.checkpoint ? "Continue this task in a new session with its saved progress report" : "Retry this step in a fresh session" }))))
+              .when(!r.cancelled && (["failed", "timeout"].includes(s.status) || s.status === "needs_input" && s.submittedTurn == null), el => el.child(button(`retry-${r.id}-${s.id}`, "Retry step", cx => this.runner.retry(r.id, s.id, cx), { small: true, glyph: "refresh", disabled: this.runner.isBusy(r.id, s.id), hint: s.checkpoint ? "Continue this task in a new session with its saved progress report" : "Retry this step in a fresh session" }))))
             .when(Boolean(s.checkpoint) && Boolean(this.expandedReports[reportKey]), el => el.child(v_flex().min_w(0).flex_none().gap(6).p(9).rounded(8).border_1().border_color(t.border).bg(t.canvas)
               .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.muted).tooltip(s.checkpoint.path).child(s.checkpoint.fileSaved ? s.checkpoint.storageKind === "appdata" ? "Herdr data · " + s.checkpoint.relative.replace(/^data\//, "") : s.checkpoint.relative : "Saved in Activity · report file unavailable"))
                 .child(button(`copy-report-${r.id}-${s.id}`, "", cx => cx.write_to_clipboard(s.checkpoint.text), { small: true, kind: "ghost", glyph: "copy", hint: "Copy progress report" })))
@@ -588,7 +594,7 @@ export default class Workflows extends View {
   runs() {
     const t = workflowTheme(), active = spaces().find(s => s.active);
     const all = shared(RUNS) ?? [];
-    const rank = r => runStatus(r) === "needs_input" ? 0 : ["failed", "timeout"].includes(runStatus(r)) ? 1 : !["complete", "cancelled"].includes(runStatus(r)) ? 2 : 3;
+    const rank = r => ["needs_input", "result_missing"].includes(runStatus(r)) ? 0 : ["failed", "timeout"].includes(runStatus(r)) ? 1 : !["complete", "cancelled"].includes(runStatus(r)) ? 2 : 3;
     const runs = (this.thisSpace ? all.filter(r => r.space === active?.id) : [...all]).sort((a, b) => rank(a) - rank(b) || b.created - a.created);
     const inProgress = runs.filter(r => !["complete", "cancelled"].includes(runStatus(r))).length;
     return v_flex().min_w(0).flex_none().gap(12)
@@ -599,7 +605,7 @@ export default class Workflows extends View {
         .child(icon("activity", 30).text_color(t.muted))
         .child(section(this.thisSpace && all.length ? "No runs in this space" : "Your runs will appear here", "Run a workflow to follow each step’s progress."))
         .child(button("empty-build", this.thisSpace && all.length ? "Show all spaces" : "Go to builder", () => { if (this.thisSpace && all.length) this.thisSpace = false; else this.mode = "edit"; }, { glyph: "chevron-right" }))))
-      .children(runs.map(r => this.runCard(r)));
+      .children(runs.map(r => this.runCard(r, all)));
   }
   notice(text, action, actionLabel = "Dismiss", danger = false) {
     const t = workflowTheme();
@@ -629,7 +635,7 @@ export default class Workflows extends View {
         if (deletion) this.deleteWorkflow(this.w.id, cx);
         else if (unfinished) { this.mode = "runs"; this.expanded[latest.id] = true; }
         else { if (firstIncomplete) this.select(firstIncomplete.id); this.start(cx); }
-      }, { glyph: deletion ? "trash" : unfinished ? "activity" : "play", small: true, kind: deletion ? "danger" : "primary", disabled: deletion ? deletion.state !== "failed" : this.refreshing || !active || !this.w.steps.length, hint: deletion ? "Delete this workflow and all of its agent sessions" : unfinished ? "Open this workflow’s unfinished run" : "Run one step at a time in the selected space" }).h(30).px(10));
+      }, { glyph: deletion ? "trash" : unfinished ? "activity" : "play", small: true, kind: deletion ? "danger" : "primary", disabled: deletion ? deletion.state !== "failed" : this.refreshing || !active || !this.w.steps.length, hint: deletion ? "Delete this workflow and all of its agent sessions" : unfinished ? "Open this workflow’s unfinished run" : "Run ready steps in parallel in the selected space" }).h(30).px(10));
   }
   builder(serious, all, latest, cx) {
     if (this.host.detached()) return v_flex().flex_1().min_h(0).min_w(0)

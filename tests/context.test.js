@@ -10,7 +10,7 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
   return next(specifier, context);
 } });
-const { reset, files } = await import('./herdr-stub.js');
+const { reset, files, saveAgentResult, setFileReader } = await import('./herdr-stub.js');
 const { Runner } = await import('../mods/herdr-workflows/runner.js');
 const { snapshotWorktree, changedFiles, contextMode, withUpstreamContext } = await import('../mods/herdr-workflows/context.js');
 const result = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
@@ -63,7 +63,7 @@ function fakeCore() {
       }
       if (args[0] === 'hash-object') return text(args.slice(args.indexOf('--') + 1).map(path => hash(contents.get(path) ?? 'x')).join('\n') + '\n');
     }
-    if (cmd === 'sh') { if (api.failWrite) throw new Error('report write failed'); return result({}); }
+    if (cmd === 'sh') { if (api.failWrite && args[1].includes('SUMMARY_')) throw new Error('report write failed'); return result({}); }
     if (cmd === 'herdr-app') {
       const address = 'agent-' + ++launched; records.set(address, { address, state: 'live' });
       return result({ tab: 'tab-' + launched, terminal: address });
@@ -87,7 +87,7 @@ function fakeCore() {
       const note = prompt.match(/write a concise Markdown handoff to ("[^\n]+")\. Create/);
       if (note) files.set(JSON.parse(note[1]), `SUMMARY_${id}: completed the task. Checks: validation passed. Remaining: review the result.`);
       const tag = prompt.match(/^Handoff tag: ("[^\n]+")$/m);
-      if (tag) records.get(args.at(-2)).output = `• HERDR_HANDOFF_BEGIN_${JSON.parse(tag[1])}\nSUMMARY_${id}: completed the task. Checks: validation passed. Remaining: review the result.\nHERDR_HANDOFF_END_${JSON.parse(tag[1])}`;
+      if (tag) records.get(args.at(-2)).output = saveAgentResult(prompt, `SUMMARY_${id}: completed the task. Checks: validation passed. Remaining: review the result.`, api.claims ? api.claims(id) : [id + '.txt']);
       post = true;
       return result({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } });
     }
@@ -109,7 +109,7 @@ test('default context follows direct parents and joins; independent work is not 
   const prompts = api.calls.filter(c => c[1] === 'send').map(c => c.at(-1));
   assert.equal(prompts.length, 5); assert.doesNotMatch(prompts.find(p => p.includes('TASK[independent]')), /SUMMARY_A|Context from completed upstream steps/);
   const b = prompts.find(p => p.includes('TASK[B]')), joined = prompts.find(p => p.includes('TASK[join]'));
-  assert.ok(prompts.every(p => !p.includes('/app/herdr') && !p.includes('.herdr/workflows/')));
+  assert.ok(prompts.every(p => /^Result file: "\/app\/herdr\/data\/herdr-workflows\//m.test(p) && !p.includes('.herdr/workflows/')));
   assert.match(b, /SUMMARY_A/); assert.match(b, /a\.txt/i); assert.doesNotMatch(b, /SUMMARY_independent|independent\.txt/);
   assert.match(joined, /SUMMARY_B/); assert.match(joined, /SUMMARY_C/); assert.doesNotMatch(joined, /SUMMARY_A|independent\.txt/);
   const a = r.get(run.id).steps.find(s => s.id === 'A');
@@ -152,7 +152,7 @@ test('missing Git tracking or report-write permission keeps the summary availabl
   assert.match(prompt, /SUMMARY_A/); assert.match(prompt, /file tracking was unavailable/); assert.match(prompt, /Captured parent notes follow/); assert.doesNotMatch(prompt, /Full handoff saved/);
 });
 
-test('a collection deadline releases a verified parent with a warning and rejects late file attribution', async () => {
+test('a collection deadline halts the run for recapture and rejects late file attribution', async () => {
   const api = fakeCore(); let entered, release;
   const waiting = new Promise(resolve => { entered = resolve; }); api.postEntered = entered;
   api.holdPost = new Promise(resolve => { release = resolve; }); reset(api.handle);
@@ -161,11 +161,11 @@ test('a collection deadline releases a verified parent with a warning and reject
   assert.equal(r.get(run.id).steps[0].status, 'saving_context');
   r.tick(ctx.cx); assert.equal(api.calls.filter(c => c[0] === 'herdr-app').length, 1);
   r.update(run.id, 'A', { handoffDeadline: Date.now() - 1 }); r.tick(ctx.cx);
-  assert.equal(r.get(run.id).steps[0].status, 'complete');
+  assert.equal(r.get(run.id).steps[0].status, 'result_missing');
   const report = r.get(run.id).steps[0].handoff;
-  r.tick(ctx.cx); await ctx.pending.at(-1);
+  r.tick(ctx.cx); assert.equal(api.calls.filter(c => c[0] === 'herdr-app').length, 1);
   release(); await ctx.flush();
-  assert.deepEqual(r.get(run.id).steps[0].handoff, report); assert.equal(r.get(run.id).steps[1].status, 'complete');
+  assert.deepEqual(r.get(run.id).steps[0].handoff, report); assert.equal(r.get(run.id).steps[1].status, 'queued');
 });
 
 test('context injection respects a total budget and names every joined parent', () => {
@@ -184,4 +184,49 @@ test('a completed retry keeps the original file baseline so children see work fr
   assert.deepEqual(a.handoff.files.map(f => f.path), ['A.txt', 'prior-attempt.txt']);
   const prompt = api.calls.find(c => c[1] === 'send' && c.at(-1).includes('TASK[B]')).at(-1);
   assert.match(prompt, /prior-attempt\.txt/); assert.equal(a.attempt, 1);
+});
+
+test('overlapping parents pass only declared changes observed in Git, and preserve a result when attribution is unavailable', async () => {
+  for (const [claim, expected] of [[undefined, null], [['../untrusted'], null], [[], []],
+    [['A.txt', 'never-edited.txt'], [{ path: 'A.txt', change: 'added' }]]]) {
+    const api = fakeCore();
+    api.claims = id => id === 'A' ? claim : [id + '.txt'];
+    reset(api.handle);
+    const runner = new Runner(), ctx = context();
+    const run = runner.start({ id: 'parallel-files', name: 'Concurrent changes', steps: [step('A'), step('sibling'), step('B', ['A'])] }, agents);
+    await finish(runner, run.id, ctx);
+    const a = runner.get(run.id).steps[0];
+    assert.equal(a.sharedFileWindow, true);
+    assert.deepEqual(a.handoff.files, expected); assert.equal(a.handoff.summaryStatus, 'captured');
+    const packet = api.calls.find(c => c[1] === 'send' && c.at(-1).includes('TASK[B]')).at(-1);
+    assert.match(packet, /SUMMARY_A/); assert.doesNotMatch(packet, /sibling\.txt|never-edited\.txt|HERDR_CHANGED_FILES_/);
+    if (expected === null) assert.match(packet, /File attribution is unavailable/);
+  }
+});
+
+test('recapture attributes a late file declaration against the original overlapping Git observations', async () => {
+  const api = fakeCore(); reset(api.handle);
+  const runner = new Runner(), ctx = context();
+  const run = runner.start({ id: 'late-files', name: 'Late files', steps: [step('A'), step('sibling'), step('B', ['A'], 'files')] }, agents);
+  setFileReader(async path => files.get(path)?.includes('SUMMARY_A:') ? '' : files.get(path));
+  runner.tick(ctx.cx); await ctx.flush();
+  const missing = runner.get(run.id).steps[0];
+  assert.equal(missing.status, 'result_missing');
+  assert.equal(missing.handoff.files, null);
+  assert.ok(missing.handoff.observedFiles.some(file => file.path === 'A.txt'));
+  const gitCalls = () => api.calls.filter(call => call[0] === 'git').length;
+  const scans = gitCalls();
+  api.contents.set('later-edit.txt', 'later');
+  runner.recapture(run.id, 'A', ctx.cx); await ctx.flush();
+  assert.deepEqual(runner.get(run.id).steps[0].handoff.observedFiles, missing.handoff.observedFiles);
+  setFileReader(null);
+  runner.recapture(run.id, 'A', ctx.cx); await ctx.flush();
+  const recovered = runner.get(run.id).steps[0];
+  assert.equal(gitCalls(), scans);
+  assert.deepEqual(recovered.handoff.files, [{ path: 'A.txt', change: 'added' }]);
+  assert.doesNotMatch(recovered.handoff.warnings.join('\n'), /attribution is unavailable/);
+  await finish(runner, run.id, ctx);
+  const packet = runner.get(run.id).steps[2].submittedPrompt;
+  assert.match(packet, /A\.txt/);
+  assert.doesNotMatch(packet, /sibling\.txt|later-edit\.txt|SUMMARY_A:/);
 });

@@ -5,9 +5,10 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
   return next(specifier, context);
 } });
-const { reset, state, setTerminals, setMachines } = await import('./herdr-stub.js');
+const { reset, state, setMachines, saveAgentResult } = await import('./herdr-stub.js');
 const { Runner, RUNS, LIBRARY, DRAFT, DELETIONS } = await import('../mods/herdr-workflows/runner.js');
 const { reorderSteps } = await import('../mods/herdr-workflows/graph.js');
+const { resultFileLocation } = await import('../mods/herdr-workflows/result-file.js');
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'], modelFlag: '--model' }];
 const w = { id: 'wf', name: 'test', steps: ['a', 'b'].map((id, i) => ({ id, name: id, agent: 'codex', model: i ? 'second' : 'first', prompt: 'ONLY ' + id, timeout: 1, upstream: i ? ['a'] : [], upstreamContext: 'off' })) };
 const result = x => ({ code: 0, stdout: JSON.stringify(x), stderr: '' });
@@ -27,7 +28,7 @@ test('runner waits for readiness, submits one task packet, and launches B once a
     if (args[0] === 'read') return { code: 0, stdout: outputs.get(args.at(-1)) ?? '', stderr: '' };
     if (args[0] === 'send') {
       const tag = args.at(-1).match(/^Handoff tag: ("[^\n]+")$/m);
-      if (tag) outputs.set(args.at(-2), `HERDR_HANDOFF_BEGIN_${JSON.parse(tag[1])}\nTask completed.\nHERDR_HANDOFF_END_${JSON.parse(tag[1])}`);
+      if (tag) outputs.set(args.at(-2), saveAgentResult(args.at(-1), 'Task completed.'));
       return result({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } });
     }
     throw new Error('Unexpected call');
@@ -45,7 +46,8 @@ test('runner waits for readiness, submits one task packet, and launches B once a
   assert.equal(tab, 2); assert.equal(r.get(run.id).steps[1].status, 'complete');
   const secondLaunch = JSON.parse(calls.filter(x => x[0] === 'herdr-app')[1][3]);
   assert.equal(secondLaunch.folder, '/worktree'); assert.equal(secondLaunch.space, 'space');
-  assert.deepEqual(secondLaunch.argv, ['codex', '--no-daemon', '--model', 'second']);
+  const location = resultFileLocation(run, run.steps[1]);
+  assert.deepEqual(secondLaunch.argv, ['codex', '--no-daemon', '--model', 'second', '--add-dir', location.path.slice(0, location.path.lastIndexOf('/'))]);
 });
 test('blocked startup never submits a prompt or launches B; cancel kills only its terminal', async () => {
   const calls = []; let stopped = false;
@@ -130,6 +132,7 @@ function fakeCore() {
   return { records, calls, rejectKill: value => { rejectKill = value; }, handle: async (cmd, args) => {
     calls.push([cmd, ...args]); if (cmd === 'sh') return result({ removed: 0 }); assert.equal(cmd, 'hc');
     if (args[0] === 'ls') {
+      if (!args.includes('--label')) return result({ terminals: [...records.values()] });
       const query = args[args.indexOf('--label') + 1], split = query.indexOf('='), key = query.slice(0, split), value = query.slice(split + 1);
       return result({ terminals: [...records.values()].filter(t => t.labels?.[key] === value).map(t => ({ address: t.address, state: t.state })) });
     }
@@ -158,7 +161,7 @@ test('Delete removes completed and active agents, retired retries, descendants a
   core.records.set('old-b', terminal('old-b', { 'herdr-workflows.run': first.id }, { state: 'finished' }));
   core.records.set('retry-retired', terminal('retry-retired', { 'herdr-workflows.run': first.id }, { state: 'finished' }));
   core.records.set('live-a', terminal('live-a', { 'herdr-workflows.workflow': w.id, 'herdr-workflows.run': second.id }));
-  const child = terminal('child', {}, { parent: 'live-a' }); core.records.set('child', child); setTerminals([child]);
+  const child = terminal('child', {}, { parent: 'live-a' }); core.records.set('child', child); // A headless helper absent from the desktop snapshot.
   core.records.set('unrelated', terminal('unrelated', { 'herdr-workflows.workflow': 'other' }));
   r.deleteWorkflow(w.id, cx); r.deleteWorkflow(w.id, cx);
   assert.ok(r.all().every(run => run.cancelled));
@@ -199,6 +202,52 @@ test('Delete waits for an in-flight launch, removes its late agent and never sub
   assert.equal(r.deletion(w.id).state, 'complete'); assert.equal(core.records.size, 0);
   assert.equal(core.calls.filter(c => c[1] === 'send').length, 0);
   assert.equal(r.get(run.id), undefined);
+});
+
+test('deletion during result preparation completes without waiting for a nonexistent tab', async () => {
+  const core = fakeCore(); let entered, release;
+  const preparing = new Promise(resolve => { entered = resolve; });
+  reset(async (cmd, args) => {
+    if (args.includes('herdr-prepare-result')) { entered(); return new Promise(resolve => { release = () => resolve(result({})); }); }
+    assert.notEqual(cmd, 'herdr-app');
+    return core.handle(cmd, args);
+  });
+  const runner = new Runner(), ctx = context(), run = runner.start(w, agents);
+  runner.tick(ctx.cx); await preparing;
+  runner.deleteWorkflow(w.id, ctx.cx);
+  await ctx.pending.at(-1);
+  assert.equal(runner.get(run.id).steps[0].status, 'cancelled');
+  release(); await ctx.flush();
+  runner.tick(ctx.cx); await ctx.flush();
+  assert.equal(runner.deletion(w.id).state, 'complete');
+});
+
+test('time queued behind a sibling tab does not consume the step timeout', async t => {
+  let now = 100000, entered, release;
+  t.mock.method(Date, 'now', () => now);
+  const opening = new Promise(resolve => { entered = resolve; });
+  const tabs = [];
+  reset(async (cmd, args) => {
+    if (cmd === 'herdr-app') {
+      const id = 'tab' + (tabs.length + 1); tabs.push(id);
+      if (tabs.length === 1) { entered(); await new Promise(resolve => { release = resolve; }); }
+      return result({ tab: id, terminal: id });
+    }
+    if (args[0] === 'wait') return result({ ended: true, reason: 'status', status: 'blocked', turn: 1 });
+    return result({});
+  });
+  const definition = structuredClone(w);
+  definition.steps[0].timeout = 10;
+  definition.steps[1].upstream = [];
+  const runner = new Runner(), ctx = context(), run = runner.start(definition, agents);
+  runner.tick(ctx.cx); await opening;
+  now += 65000; runner.tick(ctx.cx);
+  assert.equal(runner.get(run.id).steps[1].launched, null);
+  release(); await ctx.flush();
+  const steps = runner.get(run.id).steps;
+  assert.deepEqual(tabs, ['tab1', 'tab2']);
+  assert.deepEqual(steps.map(step => step.status), ['needs_input', 'needs_input']);
+  assert.equal(steps[1].launched, now);
 });
 
 test('Delete finds agents from pruned run history through the ownership index', async () => {
@@ -245,8 +294,12 @@ test('each step snapshots its own speed/effort and launches with those exact arg
   const launches = [];
   reset(async (cmd, args) => {
     if (cmd === 'herdr-app') { launches.push(JSON.parse(args[2])); return result({ tab: 'tab' + launches.length, terminal: 't' + launches.length }); }
+    if (cmd === 'python3') {
+      const { prompt } = JSON.parse(args[2]), tag = JSON.parse(/^Handoff tag: ("[^\n]+")$/m.exec(prompt)[1]);
+      return result({ state: 'captured', text: `HERDR_HANDOFF_BEGIN_${tag}\nTask completed.\nHERDR_HANDOFF_END_${tag}`, path: '/session.jsonl' });
+    }
     if (args[0] === 'wait') return result({ ended: true, reason: 'status', status: 'idle', turn: 1 });
-    if (args[0] === 'send') return result({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } });
+    if (args[0] === 'send') { saveAgentResult(args.at(-1), 'Task completed.'); return result({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } }); }
     return result({});
   });
   const capability = { ...agents[0], executionKind: 'codex', fastFeature: true, models: [{ id: 'first', reasoningLevels: [{ id: 'low' }], speeds: [{ id: 'priority', name: 'Fast' }] }, { id: 'second', reasoningLevels: [{ id: 'high' }], speeds: [] }] };
@@ -257,8 +310,8 @@ test('each step snapshots its own speed/effort and launches with those exact arg
   definition.steps[0].reasoningEffort = 'high';
   assert.equal(r.get(run.id).steps[0].reasoningEffort, 'low');
   r.tick(cx); await flush(); r.tick(cx); await flush();
-  assert.deepEqual(launches[0].argv.slice(-6), ['--config', 'service_tier="priority"', '--config', 'features.fast_mode=true', '--config', 'model_reasoning_effort="low"']);
-  assert.deepEqual(launches[1].argv.slice(-4), ['--config', 'service_tier="default"', '--config', 'model_reasoning_effort="high"']);
+  assert.deepEqual(launches[0].argv.slice(-8, -2), ['--config', 'service_tier="priority"', '--config', 'features.fast_mode=true', '--config', 'model_reasoning_effort="low"']);
+  assert.deepEqual(launches[1].argv.slice(-6, -2), ['--config', 'service_tier="default"', '--config', 'model_reasoning_effort="high"']);
   assert.deepEqual(r.get(run.id).steps.map(s => s.status), ['complete', 'complete']);
 });
 
@@ -271,4 +324,30 @@ test('reordering the editor preserves an existing run and applies to the next ru
   const next = runner.start(definition, agents);
   assert.deepEqual(next.steps.map(s => [s.id, s.upstream]), [['b', []], ['a', ['b']]]);
   assert.equal(next.steps[0].prompt, 'ONLY b'); assert.equal(next.steps[0].model, 'second');
+});
+
+test('a failed branch pauses new launches and other active branches still save their results', async () => {
+  const { cx, flush } = context(), runner = new Runner(), otherWindow = new Runner();
+  let launches = 0, waited = [];
+  reset(async (cmd, args) => {
+    if (cmd === 'sh') return result({});
+    if (cmd === 'herdr-app') { launches++; return result({ terminal: 'extra', tab: 'tab' }); }
+    if (args[0] === 'wait') {
+      waited.push(args[1]);
+      return result({ ended: true, reason: 'status', status: 'done', turn: 2 });
+    }
+    throw new Error('Unexpected ' + cmd + ' ' + args[0]);
+  });
+  const definition = { ...w, steps: ['failed', 'left', 'right', 'queued'].map(id => ({ ...w.steps[0], id, upstream: [] })) };
+  const run = runner.start(definition, agents);
+  runner.update(run.id, 'failed', { status: 'failed', agentExitedAt: Date.now() });
+  for (const id of ['left', 'right']) {
+    runner.update(run.id, id, { status: 'running', terminal: id, launched: Date.now(), submittedTurn: 1 });
+    const location = resultFileLocation(run, run.steps.find(step => step.id === id));
+    saveAgentResult('Result file: ' + JSON.stringify(location.path) + '\nHandoff tag: ' + JSON.stringify(location.tag), id + ' evidence');
+  }
+  runner.tick(cx); otherWindow.tick(cx); runner.tick(cx); await flush();
+  assert.deepEqual(runner.get(run.id).steps.map(step => step.status), ['failed', 'complete', 'complete', 'queued']);
+  assert.equal(launches, 0);
+  assert.deepEqual(waited.sort(), ['left', 'right']);
 });

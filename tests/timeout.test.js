@@ -5,7 +5,7 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
   return next(specifier, context);
 } });
-const { reset, files } = await import('./herdr-stub.js');
+const { reset, files, saveAgentResult, setFileReader } = await import('./herdr-stub.js');
 const { Runner } = await import('../mods/herdr-workflows/runner.js');
 const { CHECKPOINT_GRACE } = await import('../mods/herdr-workflows/checkpoint.js');
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'], modelFlag: '--model' }];
@@ -39,7 +39,7 @@ function core() {
     if (args[0] === 'label') return result({});
     if (args[0] === 'read') return text(terminal.output ?? 'Created progress.txt. Validation has not run yet. Next: inspect the marker and finish.');
     if (args[0] === 'interrupt') { if (api.failInterrupt) throw new Error('agent did not become ready'); terminal.status = { app: 'codex', state: 'idle' }; return result({ interrupted: true }); }
-    if (args[0] === 'kill') { if (api.failKill) throw new Error('machine offline'); terminal.state = 'finished'; return result({ killed: true }); }
+    if (args[0] === 'kill') { if (api.failKill) throw new Error('machine offline'); api.onKill?.(terminal); terminal.state = 'finished'; return result({ killed: true }); }
     if (args[0] === 'wait') return result({ ended: true, reason: 'status', status: 'idle', turn: 1 });
     if (args[0] === 'send') {
       const prompt = args.at(-1);
@@ -47,11 +47,11 @@ function core() {
         api.handoffEntered?.();
         if (api.holdHandoff) return api.holdHandoff;
         const tag = prompt.match(/^Handoff tag: ("[^\n]+")$/m);
-        if (tag) terminal.output = `• HERDR_HANDOFF_BEGIN_${JSON.parse(tag[1])}\nCompleted: created progress.txt.\nRemaining: inspect it and run validation.\nHERDR_HANDOFF_END_${JSON.parse(tag[1])}`;
+        if (tag) terminal.output = saveAgentResult(prompt, 'Completed: created progress.txt.\nRemaining: inspect it and run validation.');
         else { const path = JSON.parse(prompt.match(/Write a concise Markdown handoff to (.+)\./)[1]); files.set(path, 'Completed: created progress.txt.\nRemaining: inspect it and run validation.'); }
       } else {
         const tag = prompt.match(/^Handoff tag: ("[^\n]+")$/m);
-        if (tag) terminal.output = `HERDR_HANDOFF_BEGIN_${JSON.parse(tag[1])}\nCompleted the remaining task and verified the result.\nHERDR_HANDOFF_END_${JSON.parse(tag[1])}`;
+        if (tag) terminal.output = saveAgentResult(prompt, 'Completed the remaining task and verified the result.');
       }
       return result({ turn: 2, wait: { ended: true, reason: 'status', status: 'done', turn: 3 } });
     }
@@ -99,6 +99,30 @@ test('timeout saves progress and agent notes, stops the root and descendants, an
   assert.doesNotMatch(lastPrompt, /Saved progress report|ONLY a/);
 });
 
+test('a late timeout result survives a failed archive write and reaches the retry prompt', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const api = core(), { r, run, cx, flush } = running(api);
+  let reads = 0;
+  cx.sleep = async ms => { now += ms; };
+  setFileReader(async path => {
+    if (++reads <= 4) return null;
+    api.failWrite = true;
+    return files.get(path);
+  });
+  r.tick(cx); await flush();
+  const report = r.get(run.id).steps[0].checkpoint;
+  assert.equal(reads, 5);
+  assert.equal(report.resultSource.path, report.resultFile.path);
+  assert.match(report.notes, /Remaining: inspect/);
+  assert.match(report.errors.join(), /Agent notes file/);
+  assert.equal(api.records.get('original').state, 'finished');
+  api.failWrite = false; setFileReader(null);
+  r.retry(run.id, 'a', cx); await flush();
+  r.tick(cx); await flush();
+  assert.match(r.get(run.id).steps[0].submittedPrompt, /Remaining: inspect/);
+});
+
 test('deadline watchdog kills an agent even while the handoff request is still pending', async t => {
   let now = Date.now(), release, entered;
   t.mock.method(Date, 'now', () => now);
@@ -143,6 +167,7 @@ test('a worktree report write failure preserves an Activity report and retry con
   const a = r.get(run.id).steps[0];
   assert.equal(a.status, 'timeout'); assert.equal(a.checkpoint.fileSaved, false); assert.match(a.checkpoint.errors.join(), /read-only/);
   assert.match(a.checkpoint.text, /Recent agent output/);
+  api.failWrite = false; // Restore storage before preparing the next attempt's required result file.
   r.retry(run.id, 'a', cx); await flush(); r.tick(cx); await flush();
   assert.match(api.calls.find(c => c[1] === 'send').at(-1), /handoff notes are included below/);
 });
@@ -204,4 +229,16 @@ test('the runtime limit still applies after a monitoring failure while the agent
   assert.equal(api.records.get('original').state, 'finished');
   assert.equal(r.get(run.id).steps[0].status, 'timeout');
   assert.ok(r.get(run.id).steps[0].checkpoint.text);
+});
+
+test('timeout shutdown sweeps a helper spawned while stopping and preserves unrelated terminals', async () => {
+  const api = core(), { r, run, cx, flush } = running(api);
+  api.records.set('other', { address: 'other', state: 'live' });
+  api.onKill = terminal => {
+    if (terminal.address === 'original') api.records.set('late', { address: 'late', parent: 'original', state: 'live' });
+  };
+  r.tick(cx); await flush();
+  assert.equal(r.get(run.id).steps[0].status, 'timeout');
+  assert.equal(api.records.get('late').state, 'finished');
+  assert.equal(api.records.get('other').state, 'live');
 });

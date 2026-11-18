@@ -89,6 +89,38 @@ test('artifact locations derive the owned directory instead of trusting saved re
   assert.equal(artifactLocations([], [{ id: 'run', machine: null }]).length, 0);
 });
 
+test('cleanup removes owned durable result envelopes and partial writes without following symlinks', async t => {
+  const { folder, run, dir } = await fixture(t);
+  const names = ['attempt-1-result.md', 'attempt-2-result.md.tmp', 'attempt-3-timeout-result.md', 'attempt-4-timeout-result.md.tmp'];
+  for (const name of names) await writeFile(join(dir, name), 'owned result');
+  const drafts = ['attempt-1.md.tmp', 'attempt-2-handoff.md.tmp', 'attempt-3-agent.md.tmp', 'attempt-4-completed.md.tmp'];
+  for (const name of drafts) await writeFile(join(dir, name), 'user draft');
+  await writeFile(join(dir, 'attempt-manual-result.md'), 'user note');
+  const outside = join(folder, 'outside.txt'); await writeFile(outside, 'preserve');
+  await symlink(outside, join(dir, 'attempt-5-result.md'));
+  reset(realExec);
+  const result = await removeArtifactNotes({ run: run.id, folder, kind: 'worktree', machine: null });
+  assert.equal(result.removed, 5);
+  for (const name of names) assert.equal(await exists(join(dir, name)), false);
+  for (const name of drafts) assert.equal(await readFile(join(dir, name), 'utf8'), 'user draft');
+  assert.equal(await readFile(outside, 'utf8'), 'preserve');
+  assert.equal(await readFile(join(dir, 'attempt-manual-result.md'), 'utf8'), 'user note');
+});
+
+test('remote app-data results are written and cleaned on their owning host', async () => {
+  const calls = [];
+  reset(async (command, args, options) => { calls.push({ command, args, options }); return result({ removed: 1 }); });
+  const remote = { id: 'remote-owned-run', workflow: 'remote-workflow', folder: '/project', machine: 'remote', artifactStore: { kind: 'appdata', folder: '/desktop/app', machine: null },
+    resultStore: { kind: 'appdata', folder: '/remote/state/app', machine: 'remote' } };
+  const relative = runDirectory(remote.id, 'appdata') + '/step-abc/attempt-1-result.md';
+  await saveCheckpoint(remote, { relative, text: '' }, remote.resultStore);
+  assert.match(calls[0].args[1], /'--on' 'remote'/);
+  assert.match(calls[0].args[1], /\/remote\/state\/app\//);
+  const roots = artifactLocations([], [remote]);
+  await removeArtifactNotes(roots.find(root => root.machine === 'remote'));
+  assert.equal(calls.at(-1).options.on, 'remote');
+});
+
 test('deletion removes notes for pruned runs and retries cleanup failures without forgetting their worktrees', async () => {
   let fail = true;
   const cleanups = [];

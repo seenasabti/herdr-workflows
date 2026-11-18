@@ -1,11 +1,12 @@
 import { exec, spaces, focused, panes, shared, setShared, terminals, machines, checking, knownAgents, readTextFile, home } from "herdr";
-import { copy, uid, ready, validate, argvFor, completed, activeStates } from "./graph.js";
-import { catalogModels, configuredModel } from "./execution.js";
+import { copy, uid, occupiesSlot, readySteps, MAX_PARALLEL_STEPS, validate, argvFor, completed, activeStates, hasUnfinishedRun } from "./graph.js";
+import { catalogModels, configuredModel, codexSubagentFeature } from "./execution.js";
 import { CHECKPOINT_GRACE, newCheckpoint, captureProgress, saveCheckpoint, handoffPrompt, readHandoff, retryPrompt } from "./checkpoint.js";
 import { contextMode, needsHandoff, needsFileTracking, snapshotWorktree, handoffInstruction, collectStepHandoff, fallbackHandoff, formatHandoff, withUpstreamContext } from "./context.js";
 import { OWNERSHIP, newArtifactStore, rememberArtifacts, artifactLocations, pendingArtifactWrites, removeArtifactNotes } from "./artifacts.js";
 import { labelKeys, workflowLabel } from "./identity.js";
 import { withTaskContext } from "./task-context.js";
+import { FILE_RESULT_PROTOCOL, usesResultFiles, resolveResultStore, prepareResultFile } from "./result-file.js";
 
 export const RUNS = "herdr-workflows.runs.v1";
 export const CAPS = "herdr-workflows.agents.v1";
@@ -14,7 +15,18 @@ const message = e => String(e?.message ?? e);
 const absent = e => /not_found|not found|no such terminal/i.test(message(e));
 const parseJson = text => { try { return JSON.parse(text); } catch { return null; } };
 const rejectedWithoutTyping = error => error?.kind === "status_mismatch" && typeof error.hint === "string" && /^nothing was typed[.!]?$/i.test(error.hint.trim());
-const STARTUP_DELIVERY_LIMIT = 60000, MAX_DELIVERY_ATTEMPTS = 4;
+function startupOutputUnsettled(error, terminal) {
+  if (error?.kind !== "unavailable") return false;
+  // Core's generic "unavailable" also covers transport failures. Only this
+  // specific pre-paste refusal guarantees that retrying cannot double-send.
+  return [terminal, terminal.split("/").pop()].some(id =>
+    error.message === `${id} is still starting: its output has not settled`
+    && error.hint === `nothing was typed; check hc read ${id}, then retry`);
+}
+// Core may return a machine-local terminal ID for a request routed to that machine.
+const parentReply = (reply, terminal) => reply && (reply.terminal == null || reply.terminal === terminal
+  || terminal?.includes("/") && reply.terminal === terminal.slice(terminal.lastIndexOf("/") + 1));
+const STARTUP_DELIVERY_LIMIT = 60000, MAX_STATUS_MISMATCHES = 4;
 async function json(command, args, timeout = 35000, options = {}) {
   const r = await exec(command, args, { ...options, timeout });
   const value = parseJson(r.stdout), diagnostic = parseJson(r.stderr), fault = value?.error ?? diagnostic?.error;
@@ -24,6 +36,48 @@ async function json(command, args, timeout = 35000, options = {}) {
   }
   if (value == null && r.stdout?.trim() !== "null") throw new Error(r.stderr || r.stdout || `${command} returned no result`);
   return value;
+}
+
+const machineOf = address => address?.includes("/") ? address.slice(0, address.lastIndexOf("/")) : null;
+const addressOn = (machine, address) => machine && address && !address.includes("/") ? `${machine}/${address}` : address;
+const parentOf = terminal => addressOn(machineOf(terminal.address), terminal.parent);
+async function machineTerminals(machine) {
+  const all = await json("hc", ["ls", "--all"], 4000, { on: machine });
+  if (!Array.isArray(all?.terminals)) throw new Error("Core did not return its agent list.");
+  return all.terminals.map(t => ({ ...t, address: addressOn(machine, t.address) }));
+}
+
+async function discoverDeletionChildren(targets) {
+  const machines = new Set(Object.keys(targets).map(machineOf));
+  if (!machines.size) return false;
+  const snapshot = (await Promise.all([...machines].map(machineTerminals))).flat();
+  const initialSize = Object.keys(targets).length;
+  let added;
+  do {
+    added = false;
+    for (const t of snapshot) {
+      const parent = parentOf(t);
+      if (parent && targets[parent] && !targets[t.address]) {
+        targets[t.address] = { address: t.address, parent, created: t.created_ms };
+        added = true;
+      }
+    }
+  } while (added);
+  return Object.keys(targets).length !== initialSize;
+}
+
+async function settledParentTurn(step, completion, current) {
+  // Core tracks launch-task delivery as well as child status, so a helper's
+  // startup idle cannot be mistaken for the end of its assigned work.
+  const group = await json("hc", ["wait", step.terminal, "--children", "all", "--timeout", "1"], 4000);
+  if (!current() || !parentReply(group, step.terminal) || !group.ended || group.reason !== "children") return null;
+  if (!Array.isArray(group.children)) throw new Error("Core did not report this step’s helper states.");
+  if (group.children.some(child => !child.ended || child.reason !== "exit" && !["idle", "done"].includes(child.status))) return null;
+  // Even an empty group can follow an auto-removed helper that woke the parent.
+  // A newer completed turn needs its own helper check on the next tick.
+  const latest = await json("hc", ["wait", step.terminal, "--timeout", "1"], 4000);
+  if (!parentReply(latest, step.terminal) || completed(latest, completion.turn)) return null;
+  return latest;
 }
 
 export async function discover(machine) {
@@ -37,13 +91,17 @@ export async function discover(machine) {
       if (/--model(?:\s|[=<])/.test(text)) cap.modelFlag = "--model";
       if (agent.key === "codex" || /(^|[\\/])codex(?:\.exe)?$/.test(agent.run[0])) {
         const cache = await readTextFile(machine ? ".codex/models_cache.json" : `${home()}/.codex/models_cache.json`, { on: machine });
-        if (cache) cap.models = catalogModels(JSON.parse(cache));
+        cap.models = catalogModels(parseJson(cache));
         if (/--config(?:\s|[=<])/.test(text)) {
           cap.executionKind = "codex";
           const config = await readTextFile(machine ? ".codex/config.toml" : `${home()}/.codex/config.toml`, { on: machine });
           cap.defaultModel = configuredModel(config, agent.run);
-          const features = await exec(agent.run[0], ["features", "list"], { on: machine, timeout: 12000 });
-          if (features.code === 0) { cap.fastFeature = /^fast_mode\s/m.test(features.stdout); cap.ultrafastFeature = /^ultrafast_mode\s/m.test(features.stdout); }
+          const features = await exec(agent.run[0], [...agent.run.slice(1), "features", "list"], { on: machine, timeout: 12000 });
+          if (features.code === 0) {
+            cap.fastFeature = /^fast_mode\s/m.test(features.stdout);
+            cap.ultrafastFeature = /^ultrafast_mode\s/m.test(features.stdout);
+            cap.subagentFeature = codexSubagentFeature(features.stdout);
+          }
         }
         cap.note = "Models from the installed Codex CLI’s cached catalog. Refresh in Codex if needed.";
       } else if (/--list-models/.test(text)) {
@@ -63,9 +121,22 @@ export async function discover(machine) {
   return result;
 }
 
+// Desktop stores the tab layout per space. Serialize just the structural
+// commands so simultaneous agents cannot overwrite each other's new tabs.
+const openingTabs = new Map();
+async function openStepTab(space, open) {
+  const previous = openingTabs.get(space);
+  const opening = previous ? previous.then(open, open) : open();
+  openingTabs.set(space, opening);
+  try { return await opening; }
+  finally { if (openingTabs.get(space) === opening) openingTabs.delete(space); }
+}
+const stepKey = (runId, stepId) => JSON.stringify([runId, stepId]);
+
 // One owner per run, even if the mod is opened in another slot/window.
 export class Runner {
   constructor() { this.owner = uid(); this.busy = new Set(); this.cancelBusy = new Set(); this.deleteBusy = new Set(); this.checkpointBusy = new Set(); this.timeoutBusy = new Set(); this.handoffBusy = new Set(); }
+  isBusy(id, sid) { return this.busy.has(stepKey(id, sid)); }
   deletion(id) { return (shared(DELETIONS) ?? {})[id]; }
   updateDeletion(id, patch) {
     const jobs = shared(DELETIONS) ?? {};
@@ -97,11 +168,14 @@ export class Runner {
     if (errors.length) throw new Error(errors.join("\n"));
     const f = focused(), space = spaces().find(s => s.id === f?.space) ?? spaces().find(s => s.active);
     if (!space) throw new Error("Select a Herdr space first.");
-    if (this.all().some(r => r.workflow === w.id && r.space === space.id && r.steps.some(s => activeStates.includes(s.status) || ["failed", "timeout"].includes(s.status)) && !r.cancelled)) throw new Error("This workflow is already running or has an unfinished run in this space. Open Runs to retry or cancel it.");
+    if (hasUnfinishedRun(this.all(), w.id, space.id)) throw new Error("This workflow is already running or has an unfinished run in this space. Open Runs to retry or cancel it.");
     const folder = (f?.space === space.id ? f.cwd : null) || panes().find(p => space.tabs.some(t => t.id === p.tab) && p.cwd)?.cwd || space.folder;
     if (!folder) throw new Error("Open a terminal in the intended worktree first.");
     const r = { id: uid(), workflow: w.id, name: w.name, space: space.id, spaceName: space.name, machine: space.machine, folder, created: Date.now(), updated: Date.now(), owner: this.owner, lease: Date.now(), steps: w.steps.map(s => ({ ...copy(s), upstreamContext: contextMode(s), argv: argvFor(agents.find(a => a.key === s.agent), s.model, agents.find(a => a.key === s.agent), s), status: "queued", attempt: 0 })) };
+    r.maxParallelSteps = MAX_PARALLEL_STEPS;
+    r.stepDelegation = true;
     r.captureResults = true;
+    r.resultProtocol = FILE_RESULT_PROTOCOL;
     r.artifactStore = newArtifactStore(); rememberArtifacts(r);
     this.save(r); return r;
   }
@@ -124,56 +198,72 @@ export class Runner {
       }
       r.lease = Date.now(); this.save(r);
       if (r.cancelled) { this.cancel(r.id, cx); continue; }
-      const stopping = r.steps.find(s => s.status === "timing_out");
-      if (stopping) {
-        if (stopping.timeoutPhase !== "checkpoint" || Date.now() >= stopping.checkpointUntil || stopping.checkpointOwner !== this.owner) this.stopTimedOut(r.id, stopping.id, cx);
-        continue;
+      for (const s of r.steps) {
+        if (s.status === "timing_out") {
+          if (s.timeoutPhase !== "checkpoint" || Date.now() >= s.checkpointUntil || s.checkpointOwner !== this.owner) this.stopTimedOut(r.id, s.id, cx);
+        } else if (s.status === "saving_context") {
+          if (Date.now() >= s.handoffDeadline) {
+            const report = fallbackHandoff(r, s, "Handoff collection reached its time limit. Inspect the step’s files and tab.");
+            report.text = formatHandoff(report, s); this.finishHandoff(r.id, s.id, report);
+          } else this.collectHandoff(r.id, s.id, cx);
+        } else if (this.overdue(s)) {
+          this.beginTimeout(r.id, s.id, cx);
+        } else if (["running", "needs_input"].includes(s.status) && !this.isBusy(r.id, s.id)) {
+          if (s.status === "needs_input" && (s.submittedTurn == null || terminals().some(t => t.address === s.terminal && t.status === "blocked"))) continue;
+          this.monitor(r.id, s.id, cx);
+        }
       }
-      const gathering = r.steps.find(s => s.status === "saving_context");
-      if (gathering) {
-        if (Date.now() >= gathering.handoffDeadline) {
-          const report = fallbackHandoff(r, gathering, "Handoff collection reached its time limit. Inspect the step’s files and tab.");
-          report.text = formatHandoff(report, gathering); this.finishHandoff(r.id, gathering.id, report);
-        } else this.collectHandoff(r.id, gathering.id, cx);
-        continue;
-      }
-      const overdue = r.steps.find(s => this.overdue(s));
-      if (overdue) { this.beginTimeout(r.id, overdue.id, cx); continue; }
-      const s = r.steps.find(s => ["running", "needs_input"].includes(s.status));
-      if (s) {
-        const live = terminals().find(t => t.address === s.terminal);
-        if (s.status === "needs_input" && s.submittedTurn == null) continue;
-        if (s.status === "needs_input" && live?.status === "blocked") continue;
-        if (!this.busy.has(r.id)) this.monitor(r.id, s.id, cx);
-      } else {
-        const next = ready(r);
-        if (next && !this.busy.has(r.id)) this.launch(r.id, next.id, cx);
-      }
+      // Transitions above can free a slot or halt new launches on this tick.
+      const current = this.get(r.id);
+      if (current?.owner === this.owner) for (const s of readySteps(current)) this.launch(r.id, s.id, cx);
     }
   }
   launch(id, sid, cx) {
     const run = this.get(id);
-    if (!run || run.cancelled || this.deletion(run.workflow)) return;
-    const attempt = run.steps.find(s => s.id === sid).attempt;
-    const tabName = `${run.name} · ${run.steps.find(s => s.id === sid).name} · ${uid()}`;
-    this.busy.add(id);
-    this.update(id, sid, { status: "launching", launched: Date.now(), launchPending: true, tabName, detail: "Opening a fresh agent tab…" });
+    const queued = run?.steps.find(s => s.id === sid);
+    if (run?.owner !== this.owner || run.cancelled || this.deletion(run.workflow) || queued?.status !== "queued" || this.isBusy(id, sid)) return;
+    const peers = run.steps.filter(occupiesSlot);
+    if (peers.length) {
+      // Each baseline spans the shared worktree until collection finishes.
+      for (const step of [...peers, queued]) step.sharedFileWindow = true;
+      this.save(run);
+    }
+    const attempt = queued.attempt;
+    const tabName = `${run.name} · ${queued.name} · ${uid()}`;
+    this.busy.add(stepKey(id, sid));
+    this.update(id, sid, { status: "launching", launched: null, launchPending: false, tabName, detail: "Preparing the step for launch…" });
     cx.spawn(async cx => {
       let spawnRequested = false;
       try {
-        const r = this.get(id), s = r.steps.find(x => x.id === sid);
-        if (r.cancelled || this.deletion(r.workflow)) { this.update(id, sid, { launchPending: false }); return; }
+        const r = this.get(id), s = r?.steps.find(x => x.id === sid);
+        const preparing = () => {
+          const current = this.get(id), step = current?.steps.find(step => step.id === sid);
+          return current?.owner === this.owner && !current.cancelled && !this.deletion(current.workflow)
+            && step?.attempt === attempt && step.status === "launching";
+        };
+        if (!preparing()) return;
+        let argv = s.argv;
+        if (usesResultFiles(r)) {
+          const store = await resolveResultStore(r);
+          if (!preparing()) return;
+          r.resultStore = store; this.update(id, null, { resultStore: store }); rememberArtifacts(r);
+          argv = await prepareResultFile(r, s);
+          if (!preparing()) return;
+        }
         if (needsFileTracking(r, sid) && !s.fileBaseline) {
           let baseline;
           try { baseline = await snapshotWorktree(r); } catch (e) { baseline = { available: false, error: message(e) }; }
+          if (!preparing()) return;
           this.update(id, sid, { fileBaseline: baseline });
-          const current = this.get(id), state = current?.steps.find(x => x.id === sid);
-          if (!current || current.cancelled || this.deletion(current.workflow) || ["timing_out", "timeout"].includes(state?.status)) return;
-          if (this.overdue(state)) { this.beginTimeout(id, sid, cx); return; }
         }
-        spawnRequested = true;
-        const tab = await json("herdr-app", ["do", "tab.new", JSON.stringify({ name: tabName, space: r.space, folder: r.folder, argv: s.argv, focus: false })], 90000);
-        if (!tab.terminal || !tab.tab) throw new Error("Herdr did not return the new tab and terminal. Inspect the tab list before retrying.");
+        const tab = await openStepTab(r.space, async () => {
+          if (!preparing()) return;
+          this.update(id, sid, { launched: Date.now(), launchPending: true, argv, detail: "Opening a fresh agent tab…" });
+          spawnRequested = true;
+          return json("herdr-app", ["do", "tab.new", JSON.stringify({ name: tabName, space: r.space, folder: r.folder, argv, focus: false })], 90000);
+        });
+        if (tab === undefined) return;
+        if (!tab?.terminal || !tab.tab) throw new Error("Herdr did not return the new tab and terminal. Inspect the tab list before retrying.");
         this.update(id, sid, { tab: tab.tab, terminal: tab.terminal, launchUnresolved: false });
         if (this.get(id)?.steps.find(s => s.id === sid)?.status === "timing_out") { this.stopTimedOut(id, sid, cx); return; }
         // Label the exact attempt before submitting; assists inspection and duplicate diagnosis.
@@ -194,11 +284,12 @@ export class Runner {
           if (remaining <= 0) throw new Error("CLI did not remain ready within 60 seconds. No prompt was delivered. Open its tab and resolve startup, then Retry.");
           return remaining;
         };
-        let sent;
-        for (let deliveryAttempt = 0; deliveryAttempt < MAX_DELIVERY_ATTEMPTS; deliveryAttempt++) {
+        let sent, mismatches = 0;
+        let readinessDetail = "Waiting for the fresh CLI’s first ready status…";
+        while (true) {
           if (!currentDelivery()) return;
           const remaining = deliveryTime();
-          this.update(id, sid, { detail: deliveryAttempt ? "CLI startup changed status before delivery. Nothing was typed; waiting for readiness again…" : "Waiting for the fresh CLI’s first ready status…" });
+          this.update(id, sid, { detail: readinessDetail });
           const boot = await json("hc", ["wait", tab.terminal, "--timeout", String(Math.max(1, Math.floor(remaining / 1000)))], remaining + 1000);
           if (!currentDelivery()) return;
           deliveryTime();
@@ -212,37 +303,50 @@ export class Runner {
           } catch (error) {
             // Only Core's explicit zero-input rejection is safe to repeat. A
             // timeout, lost reply or other failure may already have typed it.
-            if (!rejectedWithoutTyping(error)) throw error;
+            const settling = startupOutputUnsettled(error, tab.terminal);
+            if (!settling && !rejectedWithoutTyping(error)) throw error;
             if (!currentDelivery()) return;
-            if (deliveryAttempt + 1 === MAX_DELIVERY_ATTEMPTS) throw new Error("CLI kept changing status before delivery. No prompt was typed. Open its tab and resolve startup, then Retry.");
-            const pause = Math.min(150, deliveryTime());
-            await cx.sleep(pause);
+            if (!settling && ++mismatches >= MAX_STATUS_MISMATCHES) throw new Error("CLI kept changing status before delivery. No prompt was typed. Open its tab and resolve startup, then Retry.");
+            readinessDetail = settling ? "Waiting for the CLI’s startup output to settle before sending the prompt…"
+              : "CLI startup changed status before delivery. Nothing was typed; waiting for readiness again…";
+            await cx.sleep(Math.min(settling ? 500 : 150, deliveryTime()));
           }
         }
         if (!currentDelivery()) return;
         if (!Number.isFinite(sent?.turn)) throw new Error("Core did not confirm prompt delivery. Inspect the tab before Retry; the prompt will not be sent twice.");
         this.update(id, sid, { submittedTurn: sent.turn, submitted: Date.now(), status: "running", detail: "Waiting for the submitted turn" });
-        this.accept(id, sid, sent.wait, sent.turn, cx);
+        await this.accept(id, sid, sent.wait, sent.turn, cx);
       } catch (e) {
         const current = this.get(id), step = current?.steps.find(s => s.id === sid);
-        if (current?.owner !== this.owner || step?.attempt !== attempt || current.deleting || this.deletion(current.workflow)) return;
+        if (current?.owner !== this.owner || step?.attempt !== attempt) return;
         if (spawnRequested && !step.terminal) this.update(id, sid, { launchUnresolved: true });
+        if (current.deleting || this.deletion(current.workflow)) return;
         const text = message(e), blocked = e.kind === "blocked" || /blocked/i.test(text);
         if (current.cancelled) this.cancel(id, cx);
         else if (!["timing_out", "timeout"].includes(step.status)) this.update(id, sid, { status: blocked ? "needs_input" : "failed", detail: blocked ? "CLI needs input before the prompt could be submitted. Open its tab, resolve it, then Retry in a fresh session." : `${text}\nOpen the tab to inspect; Retry starts a fresh session.` });
       } finally {
         const current = this.get(id), step = current?.steps.find(s => s.id === sid);
         if (current?.owner === this.owner && step?.attempt === attempt) this.update(id, sid, { launchPending: false });
-        this.busy.delete(id);
+        this.busy.delete(stepKey(id, sid));
         if (current?.owner === this.owner && current.cancelled && !this.deletion(current.workflow)) this.cancel(id, cx);
         cx.notify();
       }
     });
   }
-  accept(id, sid, wait, baseline, cx) {
+  async accept(id, sid, wait, baseline, cx) {
     const r = this.get(id), s = r?.steps.find(s => s.id === sid);
     if (!s || r.cancelled || !wait || !["running", "needs_input", "submitting"].includes(s.status)) return;
     if (this.overdue(s)) { this.beginTimeout(id, sid, cx); return; }
+    if (!parentReply(wait, s.terminal)) return;
+    if (r.stepDelegation && completed(wait, baseline)) {
+      wait = await settledParentTurn(s, wait, () => this.ownsActiveAttempt(id, s));
+      if (!this.ownsActiveAttempt(id, s)) return;
+      if (this.overdue(s)) { this.beginTimeout(id, sid, cx); return; }
+      if (!wait) {
+        this.update(id, sid, { status: "running", detail: "Waiting for the step agent to finish with its helpers…" });
+        return;
+      }
+    }
     if (completed(wait, baseline)) {
       if (needsHandoff(r, sid)) {
         this.update(id, sid, { status: "saving_context", taskFinishedAt: Date.now(), completion: wait, handoffDeadline: Date.now() + 20000, detail: "Task complete. Saving its result and any file changes…" });
@@ -255,33 +359,55 @@ export class Runner {
     else if (wait.reason === "not_started") this.update(id, sid, { status: "failed", detail: "Core could not confirm that the submitted prompt started. Inspect the tab before Retry; the prompt will not be sent twice." });
     else this.update(id, sid, { status: "running", detail: "Waiting for this prompt’s Core turn to complete" });
   }
+  ownsActiveAttempt(id, previous) {
+    const run = this.get(id), step = run?.steps.find(s => s.id === previous.id);
+    return run?.owner === this.owner && !run.cancelled && !run.deleting && step?.attempt === previous.attempt
+      && step.terminal === previous.terminal && ["running", "needs_input", "submitting"].includes(step.status);
+  }
   monitor(id, sid, cx) {
-    this.busy.add(id);
+    const step = this.get(id).steps.find(s => s.id === sid);
+    this.busy.add(stepKey(id, sid));
     cx.spawn(async cx => {
       try {
-        const s = this.get(id).steps.find(s => s.id === sid);
-        const baseline = s.blockedTurn ?? s.submittedTurn;
-        const wait = await json("hc", ["wait", s.terminal, "--timeout", "20"], 30000);
-        this.accept(id, sid, wait, baseline, cx);
-      } catch (e) { if (!this.get(id)?.cancelled && !["saving_context", "complete", "timing_out", "timeout"].includes(this.get(id)?.steps.find(s => s.id === sid)?.status)) this.update(id, sid, { status: "failed", detail: `${message(e)}. Reconnect the machine, inspect the tab and Retry.` }); }
-      finally { this.busy.delete(id); cx.notify(); }
+        const wait = await json("hc", ["wait", step.terminal, "--timeout", "20"], 30000);
+        if (this.ownsActiveAttempt(id, step)) await this.accept(id, sid, wait, step.blockedTurn ?? step.submittedTurn, cx);
+      } catch (e) {
+        if (this.ownsActiveAttempt(id, step)) this.update(id, sid, { status: "failed", detail: `${message(e)}. Reconnect the machine, inspect the tab and Retry.` });
+      } finally { this.busy.delete(stepKey(id, sid)); cx.notify(); }
     });
   }
   finishHandoff(id, sid, report) {
     const run = this.get(id), step = run?.steps.find(s => s.id === sid);
     if (!run || run.cancelled || this.deletion(run.workflow) || step?.status !== "saving_context" || step.attempt !== report.attempt) return;
-    const detail = report.summaryStatus === "unavailable" ? "Task complete; its result could not be captured. Inspect the tab."
+    const missing = report.summaryStatus === "unavailable";
+    const detail = missing ? "The task finished, but its result is missing. Recapture the result; following steps will wait."
       : report.summaryStatus === "not_requested" ? "Task complete. File-change report saved." : "Task result captured";
-    this.update(id, sid, { status: "complete", handoff: report, fileBaseline: null, finished: Date.now(), detail });
+    this.update(id, sid, { status: missing ? "result_missing" : "complete", handoff: report, fileBaseline: null, recaptureBaseline: null, finished: Date.now(), detail });
+  }
+  recapture(id, sid, cx) {
+    const run = this.get(id), step = run?.steps.find(step => step.id === sid);
+    if (!run || run.cancelled || this.deletion(run.workflow)
+      || !(step?.status === "result_missing" || step?.status === "complete" && step.handoff?.summaryStatus === "unavailable")) return;
+    if (!completed(step.completion, step.submittedTurn)) throw new Error("This attempt has no verified task completion to recapture.");
+    if ((run.owner !== this.owner || !(run.maxParallelSteps > 1)) && run.steps.some(step => ["launching", "submitting", "running", "needs_input", "saving_context", "timing_out", "cancelling"].includes(step.status))) throw new Error("Wait for the active step before recapturing a result.");
+    this.update(id, null, { owner: this.owner, lease: Date.now() });
+    const prior = step.handoff;
+    this.update(id, sid, { status: "saving_context", handoffDeadline: Date.now() + 20000,
+      recaptureBaseline: prior ? { files: prior.files, observedFiles: prior.observedFiles, root: prior.root, warnings: prior.warnings } : null,
+      detail: "Recovering the completed reply without rerunning the task…" });
+    this.collectHandoff(id, sid, cx);
   }
   collectHandoff(id, sid, cx) {
     const run = this.get(id), step = run?.steps.find(s => s.id === sid), key = JSON.stringify([id, sid, step?.attempt]);
     if (!run || run.cancelled || this.deletion(run.workflow) || step?.status !== "saving_context" || this.handoffBusy.has(key)) return;
     this.handoffBusy.add(key);
-    const valid = () => { const r = this.get(id), s = r?.steps.find(s => s.id === sid); return r && !r.cancelled && !this.deletion(r.workflow) && s?.status === "saving_context" && s.attempt === step.attempt && Date.now() < s.handoffDeadline; };
+    const valid = () => { const r = this.get(id), s = r?.steps.find(s => s.id === sid); return r && r.owner === this.owner && !r.cancelled && !this.deletion(r.workflow) && s?.status === "saving_context" && s.attempt === step.attempt && Date.now() < s.handoffDeadline; };
     cx.spawn(async cx => {
-      try { const report = await collectStepHandoff(run, step, valid, ms => cx.sleep(ms)); if (report && valid()) this.finishHandoff(id, sid, report); }
-      catch (e) { if (valid()) { const report = fallbackHandoff(run, step, message(e)); report.text = formatHandoff(report, step); this.finishHandoff(id, sid, report); } }
+      try {
+        const sharedFileWindow = () => this.get(id)?.steps.find(s => s.id === sid)?.sharedFileWindow;
+        const report = await collectStepHandoff(run, step, valid, ms => cx.sleep(ms), step.recaptureBaseline, sharedFileWindow);
+        if (report && valid()) this.finishHandoff(id, sid, report);
+      } catch (e) { if (valid()) { const report = fallbackHandoff(run, step, message(e)); report.text = formatHandoff(report, step); this.finishHandoff(id, sid, report); } }
       finally { this.handoffBusy.delete(key); cx.notify(); }
     });
   }
@@ -298,10 +424,16 @@ export class Runner {
     const checkpoint = newCheckpoint(r, s), attempt = s.attempt, key = JSON.stringify([id, sid, attempt]);
     // Claim the timeout and persist a baseline handoff before any asynchronous
     // work. Late Core completions cannot release a dependent step after this.
-    this.update(id, sid, { status: "timing_out", timedOutAt: Date.now(), timeoutPhase: "checkpoint", checkpointUntil: Date.now() + CHECKPOINT_GRACE,
+    const checkpointUntil = Date.now() + CHECKPOINT_GRACE;
+    this.update(id, sid, { status: "timing_out", timedOutAt: Date.now(), timeoutPhase: "checkpoint", checkpointUntil,
       checkpointOwner: this.owner, checkpoint, timeoutError: null, timeoutStoppedAt: null, timeoutTargets: [], detail: "Time limit reached. Saving progress before stopping the agent…" });
     this.checkpointBusy.add(key);
-    const current = () => { const run = this.get(id), step = run?.steps.find(s => s.id === sid); return run && !run.cancelled && !this.deletion(run.workflow) && step?.attempt === attempt && step.status === "timing_out" && step.timeoutPhase === "checkpoint" && Date.now() < step.checkpointUntil; };
+    const sameTimeout = () => {
+      const run = this.get(id), step = run?.steps.find(s => s.id === sid);
+      return run?.owner === this.owner && !run.cancelled && !this.deletion(run.workflow) && step?.attempt === attempt
+        && ["timing_out", "timeout"].includes(step.status) ? step : null;
+    };
+    const current = () => sameTimeout()?.timeoutPhase === "checkpoint" && Date.now() < checkpointUntil;
     const persist = report => { const step = this.get(id)?.steps.find(s => s.id === sid); if (step?.attempt === attempt) this.update(id, sid, { checkpoint: report }); };
     cx.spawn(async cx => {
       let report = checkpoint;
@@ -314,15 +446,26 @@ export class Runner {
       try {
         report.text += await captureProgress(r, s); await write();
         if (current() && s.terminal) {
+          let handoffRequested = false;
           try {
             await json("hc", ["interrupt", "--timeout", "3", s.terminal], 4000);
             const terminal = await json("hc", ["get", s.terminal], 3000);
             if (current() && terminal.state === "live" && ["idle", "done"].includes(terminal.status?.state ?? terminal.status)) {
               const remaining = Math.max(1, Math.floor((this.get(id).steps.find(s => s.id === sid).checkpointUntil - Date.now()) / 1000) - 2);
+              handoffRequested = true;
               await json("hc", ["send", "--if", "idle", "--wait", "--timeout", String(remaining), "--", s.terminal, handoffPrompt(report)], Math.min(30000, remaining * 1000 + 1000));
             }
           } catch (e) { report.errors.push(`Agent handoff: ${message(e)}`); }
-          if (current()) { try { report = await readHandoff(r, s, report); } catch (e) { report.errors.push(`Final output: ${message(e)}`); } }
+          if (current() || handoffRequested && report.resultFile && sameTimeout()) {
+            const waitForPublication = async () => {
+              if (!handoffRequested || !current()) return false;
+              await cx.sleep(Math.max(0, Math.min(400, checkpointUntil - Date.now())));
+              // One last read picks up a file published just before shutdown.
+              return Boolean(sameTimeout());
+            };
+            try { report = await readHandoff(r, s, report, waitForPublication); }
+            catch (e) { report.errors.push(`Final output: ${message(e)}`); }
+          }
         }
         await write();
       } catch (e) { report.errors.push(message(e)); persist(report); }
@@ -348,34 +491,10 @@ export class Runner {
           if (step.launchUnresolved) throw new Error("The original launch is unresolved. Inspect the space’s tabs before retrying shutdown.");
           this.update(id, sid, { detail: "Time limit reached. Waiting for the starting tab so its agent can be stopped." }); return;
         }
-        let snapshot = terminals(), discoveryError = null;
-        // Core includes headless/outliving child agents that may have no pane.
-        try { const all = await json("hc", ["ls", "--all"], 4000); if (!Array.isArray(all.terminals)) throw new Error("Core did not return its agent list."); snapshot = [...snapshot, ...all.terminals]; }
-        catch (e) { discoveryError = `Could not verify child-agent shutdown: ${message(e)}`; }
-        const targets = new Set([...(step.timeoutTargets ?? []), ...(step.terminal ? [step.terminal] : [])]);
-        let added = true;
-        while (added) {
-          added = false;
-          for (const t of snapshot) {
-            const prefix = t.address?.includes("/") ? t.address.slice(0, t.address.lastIndexOf("/") + 1) : "";
-            const parent = t.parent && !t.parent.includes("/") ? prefix + t.parent : t.parent;
-            if (parent && targets.has(parent) && !targets.has(t.address)) { targets.add(t.address); added = true; }
-          }
-        }
-        this.update(id, sid, { timeoutTargets: [...targets] });
-        const results = await Promise.allSettled([...targets].map(async address => {
-          let terminal;
-          try { terminal = await json("hc", ["get", address], 3000); } catch (e) { if (absent(e)) return; throw e; }
-          if (address === step.terminal && workflowLabel(terminal.labels, "run") && workflowLabel(terminal.labels, "run") !== id) throw new Error(`Agent ${address} no longer belongs to this run; it was left untouched.`);
-          if (terminal.state !== "finished") { try { await json("hc", ["kill", address], 6000); } catch (e) { if (!absent(e) && !/finished/i.test(message(e))) throw e; } }
-          try { const stopped = await json("hc", ["get", address], 3000); if (stopped.state !== "finished") throw new Error(`Agent ${address} is still live.`); } catch (e) { if (!absent(e)) throw e; }
-        }));
-        const errors = results.filter(result => result.status === "rejected").map(result => message(result.reason));
-        if (errors.length) throw new Error(errors.join("; "));
-        if (discoveryError) throw new Error(discoveryError);
+        await this.stopStepAgents(r, step);
         const live = this.get(id), latest = live?.steps.find(s => s.id === sid);
         if (!live?.cancelled && latest?.attempt === attempt && latest.status === "timing_out") this.update(id, sid, { status: "timeout", timeoutPhase: "stopped", timeoutStoppedAt: Date.now(),
-          detail: "Time limit reached. Progress report saved and agent stopped. Workflow halted; Retry step continues with the saved handoff." });
+          detail: "Time limit reached. Progress report saved and agent stopped. New steps are paused. Retry step continues with the saved handoff." });
       } catch (e) { const step = this.get(id)?.steps.find(s => s.id === sid); if (step?.attempt === attempt && step.status === "timing_out") this.update(id, sid, { timeoutError: message(e), detail: `Could not confirm agent shutdown: ${message(e)}. Retry stop, or stop it manually and retry.` }); }
       finally { this.timeoutBusy.delete(key); cx.notify(); }
     });
@@ -389,33 +508,54 @@ export class Runner {
     this.cancelBusy.add(id);
     cx.spawn(async cx => {
       try {
-        for (const s of this.get(id).steps.filter(s => s.terminal || s.launchPending || s.launchUnresolved || ["running", "needs_input", "submitting", "launching", "saving_context", "failed", "timing_out", "timeout", "cancelling"].includes(s.status))) {
+        const steps = this.get(id).steps.filter(s => s.terminal || s.launchPending || s.launchUnresolved || ["running", "needs_input", "submitting", "launching", "saving_context", "failed", "timing_out", "timeout", "cancelling"].includes(s.status));
+        const stop = async s => {
           const completed = s.status === "complete";
           if (!completed) this.update(id, s.id, { status: "cancelling" });
-          if (!s.terminal && s.launchPending) { this.update(id, s.id, { detail: "Waiting for the starting tab so its agents can be stopped." }); continue; }
+          if (!s.terminal && s.launchPending) { this.update(id, s.id, { detail: "Waiting for the starting tab so its agents can be stopped." }); return; }
           await this.stopStepAgents(r, s);
           const current = this.get(id)?.steps.find(step => step.id === s.id);
           if (current && !completed) this.update(id, s.id, { status: "cancelled", detail: "Cancelled" });
+        };
+        // Stop live branches first. Long workflows can also have many finished tabs.
+        steps.sort((a, b) => Number(a.status === "complete") - Number(b.status === "complete"));
+        const errors = [];
+        for (let i = 0; i < steps.length; i += MAX_PARALLEL_STEPS) {
+          const stopped = await Promise.allSettled(steps.slice(i, i + MAX_PARALLEL_STEPS).map(stop));
+          for (const result of stopped) if (result.status === "rejected") errors.push(message(result.reason));
         }
+        if (errors.length) throw new Error(errors.join("; "));
       } catch (e) { this.update(id, null, { cancelError: `Could not stop agent: ${message(e)}. Open its tab and stop it manually, then Cancel again.` }); }
       finally { this.cancelBusy.delete(id); cx.notify(); }
     });
   }
-  retry(id, sid, cx) {
+  retry(id, sid, cx, rerun = false) {
     const r = this.get(id), s = r?.steps.find(s => s.id === sid);
-    if (!s || this.busy.has(id) || r.cancelled || !["failed", "timeout", "needs_input"].includes(s.status)) return;
-    this.busy.add(id);
+    if (!s || this.isBusy(id, sid) || r.cancelled || this.deletion(r.workflow)) return;
+    if (rerun) {
+      if (hasUnfinishedRun(this.all(), r.workflow, r.space, id)) throw new Error("Finish or cancel the other run of this workflow in this space before rerunning a step.");
+      if (s.status !== "complete" || r.steps.some(step => step.upstream.includes(sid))) throw new Error("Only a completed final step can be rerun. Start a new run to repeat earlier work.");
+      if (r.steps.some(step => step.status !== "complete")) throw new Error("Recover or complete all steps before rerunning the final step.");
+    } else if (!["failed", "timeout", "needs_input"].includes(s.status)) return;
+    this.busy.add(stepKey(id, sid));
     cx.spawn(async cx => {
       try {
         await this.stopStepAgents(r, s);
         const current = this.get(id), step = current?.steps.find(step => step.id === sid);
         if (!current || current.cancelled || this.deletion(current.workflow) || step?.attempt !== s.attempt) return;
+        if (rerun && hasUnfinishedRun(this.all(), r.workflow, r.space, id)) {
+          this.update(id, sid, { detail: "Another run of this workflow started while stopping the previous session. Finish that run before rerunning this step." });
+          return;
+        }
         this.update(id, sid, { status: "queued", terminal: null, tab: null, submittedTurn: null, blockedTurn: null, launched: null, agentExitedAt: null, timedOutAt: null, timeoutPhase: null, timeoutError: null, timeoutStoppedAt: null,
-          stopTargets: null, launchPending: false, launchUnresolved: false,
-          retryContext: s.checkpoint ?? s.retryContext, checkpointHistory: s.checkpoint ? [...(s.checkpointHistory ?? []), s.checkpoint].slice(-10) : s.checkpointHistory,
-          attempt: s.attempt + 1, detail: s.checkpoint ? "Retry queued with the saved progress report" : "Retry queued in a fresh session" });
+          stopTargets: null, timeoutTargets: null, launchPending: false, launchUnresolved: false,
+          submittedPrompt: null, submitted: null, taskFinishedAt: null, completion: null, handoffDeadline: null, handoff: null, sharedFileWindow: !rerun && step.sharedFileWindow, fileBaseline: rerun ? null : s.fileBaseline, recaptureBaseline: null, finished: null,
+          resultHistory: s.handoff ? [...(s.resultHistory ?? []), { attempt: s.attempt, path: s.handoff.path, notesPath: s.handoff.notesPath, summaryStatus: s.handoff.summaryStatus, finished: s.finished }].slice(-10) : s.resultHistory,
+          checkpoint: rerun ? null : s.checkpoint, retryContext: rerun ? null : s.checkpoint ?? s.retryContext,
+          checkpointHistory: s.checkpoint ? [...(s.checkpointHistory ?? []).filter(report => report.attempt !== s.checkpoint.attempt), s.checkpoint].slice(-10) : s.checkpointHistory,
+          attempt: s.attempt + 1, detail: rerun ? "Rerun queued in a fresh session" : s.checkpoint ? "Retry queued with the saved progress report" : "Retry queued in a fresh session" });
       } catch (e) { this.update(id, sid, { detail: `Could not stop previous session: ${message(e)}. Stop it in its tab before Retry.` }); }
-      finally { this.busy.delete(id); cx.notify(); }
+      finally { this.busy.delete(stepKey(id, sid)); cx.notify(); }
     });
   }
   async stopStepAgents(run, original) {
@@ -430,11 +570,12 @@ export class Runner {
       if (step.launchPending || step.launchUnresolved) throw new Error("The previous launch is unresolved. Inspect its tab before retrying shutdown.");
       return;
     }
-    const root = step.terminal, machine = root.includes("/") ? root.slice(0, root.lastIndexOf("/")) : run.machine ?? null;
-    const addressOn = address => machine && address && !address.includes("/") ? `${machine}/${address}` : address;
-    const parentOf = terminal => terminal.parent && !terminal.parent.includes("/") && terminal.address?.includes("/")
-      ? terminal.address.slice(0, terminal.address.lastIndexOf("/") + 1) + terminal.parent : terminal.parent;
+    const root = step.terminal, machine = machineOf(root) ?? run.machine ?? null;
     const targets = new Map((step.stopTargets ?? []).map(t => [t.address, t]));
+    // Older in-progress timeout snapshots persisted only terminal addresses.
+    for (const address of step.timeoutTargets ?? []) {
+      if (!targets.has(address)) targets.set(address, { address });
+    }
     if (!targets.has(root)) targets.set(root, { address: root });
     const owned = terminal => {
       const labels = terminal.labels ?? {};
@@ -447,11 +588,6 @@ export class Runner {
     };
     // Verify the root before adopting its descendants, including after a failed stop.
     try { owned(await json("hc", ["get", root], 3000)); } catch (e) { if (!absent(e)) throw e; }
-    const discover = async () => {
-      const all = await json("hc", ["ls", "--all"], 4000, { on: machine });
-      if (!Array.isArray(all?.terminals)) throw new Error("Core did not return its agent list.");
-      return all.terminals.map(t => ({ ...t, address: addressOn(t.address), parent: addressOn(t.parent) }));
-    };
     const expand = snapshot => {
       let added = true;
       while (added) {
@@ -466,7 +602,7 @@ export class Runner {
       this.update(run.id, step.id, { stopTargets: [...targets.values()] });
     };
     let snapshot = terminals(), discoveryError;
-    try { snapshot = [...snapshot, ...await discover()]; } catch (e) { discoveryError = e; }
+    try { snapshot = [...snapshot, ...await machineTerminals(machine)]; } catch (e) { discoveryError = e; }
     expand(snapshot);
     // A final discovery catches children spawned while their parents were stopping.
     for (let pass = 0; pass < 3; pass++) {
@@ -484,7 +620,7 @@ export class Runner {
       const errors = results.filter(result => result.status === "rejected").map(result => message(result.reason));
       if (errors.length) throw new Error(errors.join("; "));
       if (discoveryError) throw new Error(`Could not verify child-agent shutdown: ${message(discoveryError)}`);
-      const current = await discover(); expand(current);
+      const current = await machineTerminals(machine); expand(current);
       if (!current.some(t => targets.has(t.address) && t.state !== "finished")) return;
     }
     throw new Error("Child agents are still starting or stopping. Retry shutdown before continuing.");
@@ -503,7 +639,9 @@ export class Runner {
       artifactRoots: artifactLocations(old?.artifactRoots, [...ownership, ...runs]) });
     for (const r of runs) {
       r.cancelled = true; r.deleting = true;
-      r.steps.forEach(s => { if (s.status === "queued") s.status = "cancelled"; }); this.save(r);
+      r.steps.forEach(s => {
+        if (s.status === "queued" || s.status === "launching" && s.launchPending === false && !s.terminal && !s.launchUnresolved) s.status = "cancelled";
+      }); this.save(r);
     }
     this.processDeletion(id, cx);
   }
@@ -534,14 +672,7 @@ export class Runner {
           if (!Array.isArray(list?.terminals)) throw new Error("Core did not return its agent list. Reconnect the machine and retry deletion.");
           for (const t of list.terminals) targets[t.address] = { ...targets[t.address], address: t.address, removed: false };
         }
-        // Preserve the parent chain for visible child agents before stopping parents.
-        let added = true;
-        while (added) {
-          added = false;
-          for (const t of terminals()) if (t.parent && targets[t.parent] && !targets[t.address]) {
-            targets[t.address] = { address: t.address, parent: t.parent, created: t.created_ms }; added = true;
-          }
-        }
+        await discoverDeletionChildren(targets);
         this.updateDeletion(id, { targets, runIds });
         for (const target of Object.values(targets)) {
           if (target.removed) continue;
@@ -550,7 +681,8 @@ export class Runner {
           const labels = t.labels ?? {};
           const owned = workflowLabel(labels, "workflow") === id || runIds.includes(workflowLabel(labels, "run"));
           const adopted = !workflowLabel(labels, "workflow") && !workflowLabel(labels, "run") && target.tab && target.space && labels["herdr.tab"] === target.tab.split("/").pop() && labels["herdr.space"] === target.space.split("/").pop();
-          const child = target.parent && targets[target.parent] && t.parent === target.parent && target.created === t.created_ms;
+          const child = target.parent && targets[target.parent] && parentOf({ ...t, address: target.address }) === target.parent
+            && target.created === t.created_ms && !workflowLabel(labels, "workflow") && !workflowLabel(labels, "run");
           if (!owned && !adopted && !child) throw new Error(`Agent ${target.address} no longer belongs to this workflow. It was left untouched; inspect its tab before retrying deletion.`);
           if (workflowLabel(labels, "workflow") === id && workflowLabel(labels, "run") && t.cwd) {
             const run = workflowLabel(labels, "run"), machine = target.address.includes("/") ? target.address.slice(0, target.address.lastIndexOf("/")) : null;
@@ -563,13 +695,13 @@ export class Runner {
           target.removed = true; this.updateDeletion(id, { targets });
         }
         const current = this.all().filter(r => r.workflow === id);
-        const pending = current.flatMap(r => r.steps).filter(s => s.launchPending || s.launchUnresolved || s.status === "launching" && !s.terminal);
+        const pending = current.flatMap(r => r.steps).filter(s => s.launchPending || s.launchUnresolved || s.status === "launching" && s.launchPending == null && !s.terminal);
         if (pending.length) {
           if (pending.some(s => Date.now() - s.launched > 100000)) throw new Error("An agent launch is unresolved. Inspect the tabs, then retry deletion.");
           this.updateDeletion(id, { state: "queued", targets, detail: "Waiting for a starting agent so it can be removed…" }); return;
         }
         // A tab may have appeared while discovery was in flight. Sweep it next tick.
-        if (current.some(r => r.steps.some(s => s.terminal && !targets[s.terminal]?.removed))) {
+        if (current.some(r => r.steps.some(s => s.terminal && !targets[s.terminal]?.removed)) || await discoverDeletionChildren(targets)) {
           this.updateDeletion(id, { state: "queued", targets }); return;
         }
         if (pendingArtifactWrites(id).length) {

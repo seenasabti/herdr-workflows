@@ -46,8 +46,27 @@ export function executionOptions(agent, model = "") {
   };
 }
 
+const subagentFeatures = ["multi_agent_v2", "multi_agent"];
+export function codexSubagentFeature(list) {
+  const available = new Set(list.split(/\r?\n/).map(line => line.trim().match(/^(\S+)\s+(?:stable|experimental|beta|deprecated)\s+(?:true|false)$/)?.[1]));
+  return subagentFeatures.find(feature => available.has(feature)) ?? null;
+}
+
+function launcherSetsSubagents(argv) {
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i];
+    const feature = ["--enable", "--disable"].includes(arg) ? argv[i + 1] : arg.match(/^--(?:enable|disable)=(.+)$/)?.[1];
+    const config = ["--config", "-c"].includes(arg) ? argv[i + 1] : arg.match(/^(?:--config=|-c=?)(.+)$/)?.[1];
+    if (subagentFeatures.includes(feature) || /^features\.(?:multi_agent_v2|multi_agent)\s*=/.test(config ?? "")) return true;
+  }
+  return false;
+}
+
 export function applyExecutionArgs(argv, tuning, agent, model) {
   const speed = normalizeSpeed(tuning?.speed || ""), effort = tuning?.reasoningEffort || "";
+  if (agent?.executionKind === "codex" && subagentFeatures.includes(agent.subagentFeature) && !launcherSetsSubagents(argv)) {
+    argv = [...argv, "--config", `features.${agent.subagentFeature}=true`];
+  }
   if (!speed && !effort) return argv;
   const options = executionOptions(agent, model);
   if (!options.speeds.some(o => o.id === speed)) throw new Error("This model or agent does not support the selected speed. Choose Default speed or another model.");

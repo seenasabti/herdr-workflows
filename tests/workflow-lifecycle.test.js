@@ -5,15 +5,15 @@ import { registerHooks } from 'node:module';
 registerHooks({ resolve(specifier, context, next) {
   return specifier === 'herdr' ? { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true } : next(specifier, context);
 } });
-const { reset, state, files, setFileWriter } = await import('./herdr-stub.js');
+const { reset, state, files, setFileWriter, setFileReader, saveAgentResult } = await import('./herdr-stub.js');
 const { consumeCreationRequest, creationPaths } = await import('../mods/herdr-workflows/creation.js');
 const { Runner, LIBRARY, DRAFT, RUNS } = await import('../mods/herdr-workflows/runner.js');
 
 const json = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
 const text = value => ({ code: 0, stdout: value, stderr: '' });
 
-test('analysis workflow creation, fresh sessions, branched handoffs and final result survive a delayed terminal render', async () => {
-  const records = new Map(), prompts = new Map(), sends = [], reads = new Map(), pauses = [];
+test('analysis workflow creation, fresh sessions, branched handoffs and final result survive a delayed file write without terminal capture', async () => {
+  const records = new Map(), prompts = new Map(), sends = [], reads = new Map(), pauses = [], resultPaths = new Map();
   const summaries = {
     scope: 'Review Accord usability using source evidence. Personas: QA administrator, reviewer and agent. This is analysis only; no implementation. Inspect the current checkout.',
     admin: 'ADMIN-1: program setup needs clearer empty-state recovery. Evidence: program editor source. Preserve the existing QA scope.',
@@ -40,17 +40,17 @@ test('analysis workflow creation, fresh sessions, branched handoffs and final re
       assert.ok(id, 'a fresh session needs an identifiable, complete task');
       assert.ok(!prompts.has(address), 'a task must be delivered once per fresh session');
       prompts.set(address, { id, prompt }); sends.push(id);
+      saveAgentResult(prompt, summaries[id]);
+      resultPaths.set(JSON.parse(/^Result file: ("[^\n]+")$/m.exec(prompt)[1]), id);
       return json({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } });
     }
-    if (args[0] === 'read') {
-      const address = args.at(-1), count = (reads.get(address) ?? 0) + 1;
-      reads.set(address, count);
-      const { id, prompt } = prompts.get(address), tag = JSON.parse(/^Handoff tag: ("[^\n]+")$/m.exec(prompt)[1]);
-      // Core may advance the turn before the final reply reaches its terminal.
-      if (id === 'scope' && count < 3) return text('Dashboard table viewport. The final response is still rendering.');
-      return text(`• HERDR_HANDOFF_BEGIN_${tag}\n${summaries[id]}\nHERDR_HANDOFF_END_${tag}\nCLI footer`);
-    }
+    if (args[0] === 'read') assert.fail('Result capture must not depend on the terminal viewport');
     assert.fail(`Unexpected ${command} ${args[0]}`);
+  });
+  setFileReader(async path => {
+    const count = (reads.get(path) ?? 0) + 1; reads.set(path, count);
+    if (resultPaths.get(path) === 'scope' && count < 3) return '';
+    return files.get(path) ?? null;
   });
   setFileWriter(null);
   const steps = [
@@ -82,13 +82,14 @@ test('analysis workflow creation, fresh sessions, branched handoffs and final re
   }
   const result = runner.get(run.id);
   assert.ok(result.steps.every(step => step.status === 'complete'), JSON.stringify(result.steps.map(step => [step.id, step.status, step.detail])));
-  assert.deepEqual(sends, ['scope', 'admin', 'reviewer', 'report']);
+  assert.deepEqual([sends[0], sends.at(-1)], ['scope', 'report']);
+  assert.deepEqual(sends.slice(1, -1).sort(), ['admin', 'reviewer']);
   assert.equal(new Set(result.steps.map(step => step.terminal)).size, 4);
   assert.ok(pauses.length >= 1, 'wait for a delayed final reply without submitting another task');
   const byId = Object.fromEntries([...prompts.values()].map(value => [value.id, value.prompt]));
   assert.match(byId.admin, /Personas: QA administrator/);
   assert.doesNotMatch(byId.admin, /ADMIN-1|Dashboard table viewport/);
-  assert.doesNotMatch(byId.reviewer, /ADMIN-1/, 'sequential scheduling must not imply sibling context');
+  assert.doesNotMatch(byId.reviewer, /ADMIN-1/, 'sibling agents have independent context');
   assert.match(byId.report, /ADMIN-1/); assert.match(byId.report, /REVIEW-1/);
   assert.match(byId.report, /Personas: QA administrator/);
   assert.match(result.steps.at(-1).handoff.text, /Accord usability report: ADMIN-1 and REVIEW-1/);

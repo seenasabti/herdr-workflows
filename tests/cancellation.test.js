@@ -19,7 +19,8 @@ function core() {
   const api = { records, calls, failList: false, failKill: null, onKill: null, holdLaunch: null, noStop: false };
   api.handle = async (command, args, options) => {
     calls.push({ command, args, options });
-    if (command === 'herdr-app') return api.holdLaunch;
+    if (command === 'sh') return result({});
+    if (command === 'herdr-app') { api.launchEntered?.(); return api.holdLaunch; }
     assert.equal(command, 'hc');
     if (args[0] === 'ls') {
       if (api.failList) throw new Error('discovery offline');
@@ -133,10 +134,11 @@ test('Retry remains halted when Core acknowledges kill but the agent is still li
 });
 
 test('Cancel during a pending launch waits for the exact tab then stops its tree without submitting', async () => {
-  const api = core(); let release;
+  const api = core(); let release, entered;
+  const waiting = new Promise(resolve => { entered = resolve; }); api.launchEntered = entered;
   api.holdLaunch = new Promise(resolve => { release = resolve; }); reset(api.handle);
   const runner = new Runner(), run = runner.start(definition, agents), { cx, pending, flush } = context();
-  runner.tick(cx); runner.cancel(run.id, cx); await pending.at(-1);
+  runner.tick(cx); await waiting; runner.cancel(run.id, cx); await pending.at(-1);
   assert.equal(runner.get(run.id).steps[0].status, 'cancelling');
   api.records.set('late', { address: 'late', state: 'live', labels: {} });
   api.records.set('late-child', child('late-child', 'late'));
@@ -156,4 +158,18 @@ test('Cancel while Retry is stopping an attempt cannot queue a replacement', asy
   assert.equal(runner.get(run.id).steps[0].status, 'cancelled');
   assert.equal(runner.get(run.id).steps[0].attempt, 0);
   assert.equal(api.calls.filter(c => c.command === 'herdr-app').length, 0);
+});
+
+test('cancel attempts shutdown for all active branches when one terminal cannot be stopped', async () => {
+  const api = core(), { runner, run, cx, flush } = started(api);
+  runner.update(run.id, 'b', { upstream: [], status: 'running', terminal: 'second', launched: Date.now(), submittedTurn: 1 });
+  api.records.set('second', { address: 'second', state: 'live', labels: { 'herdr-workflows.run': run.id }, created_ms: 2 });
+  api.failKill = 'root';
+  runner.cancel(run.id, cx); await flush();
+  assert.deepEqual(runner.get(run.id).steps.map(step => step.status), ['cancelling', 'cancelled']);
+  assert.equal(api.records.get('second').state, 'finished');
+  assert.match(runner.get(run.id).cancelError, /stop offline/);
+  api.failKill = null;
+  runner.cancel(run.id, cx); await flush();
+  assert.ok(runner.get(run.id).steps.every(step => step.status === 'cancelled'));
 });

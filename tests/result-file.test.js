@@ -1,0 +1,231 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { execFile } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+registerHooks({ resolve(specifier, context, next) {
+  return specifier === 'herdr' ? { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true } : next(specifier, context);
+} });
+const { reset, files, state, setFileReader } = await import('./herdr-stub.js');
+const { Runner } = await import('../mods/herdr-workflows/runner.js');
+const { collectStepHandoff, handoffInstruction, withUpstreamContext } = await import('../mods/herdr-workflows/context.js');
+const { FILE_RESULT_PROTOCOL, resultFileLocation, readResultFile, resolveResultStore, prepareResultFile } = await import('../mods/herdr-workflows/result-file.js');
+const { artifactLocations, rememberArtifacts, OWNERSHIP } = await import('../mods/herdr-workflows/artifacts.js');
+const { newCheckpoint, handoffPrompt, readHandoff } = await import('../mods/herdr-workflows/checkpoint.js');
+const json = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
+function fixture(agent = 'any-cli', machine = null) {
+  const step = { id: 'audit', name: 'Audit', agent, upstream: [], attempt: 0, prompt: 'Analyze usability only.', terminal: 'terminal' };
+  return { step, run: { id: 'test', workflow: 'workflow', name: 'Workflow', folder: '/project', machine,
+    resultProtocol: FILE_RESULT_PROTOCOL, captureResults: true,
+    artifactStore: { kind: 'appdata', folder: '/desktop/custom-app', machine: null, namespace: 'herdr-workflows' },
+    resultStore: { kind: 'appdata', folder: machine ? '/remote/state/herdr-app' : '/desktop/custom-app', machine, namespace: 'herdr-workflows' }, steps: [step] } };
+}
+const frame = (location, body) => `HERDR_HANDOFF_BEGIN_${location.tag}\n${body}\nHERDR_HANDOFF_END_${location.tag}`;
+
+test('workspace-write launchers receive the prepared step directory on the agent host once per attempt', async t => {
+  const folder = await mkdtemp(join(tmpdir(), "herdr publication ' "));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const execute = promisify(execFile);
+  reset(async (command, args, options) => {
+    assert.equal(options.on, 'remote');
+    const { stdout, stderr } = await execute(command, args);
+    return { code: 0, stdout, stderr };
+  });
+  const { run, step } = fixture('custom-codex', 'remote');
+  run.resultStore.folder = folder;
+  step.argv = ['/bin/codex', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'];
+  const location = resultFileLocation(run, step), directory = dirname(location.path);
+  const argv = await prepareResultFile(run, step);
+  assert.equal(await readFile(location.path, 'utf8'), '');
+  assert.deepEqual(argv, [...step.argv, '--add-dir', directory]);
+  const next = { ...step, attempt: 1, argv };
+  assert.deepEqual(await prepareResultFile(run, next), argv);
+  assert.deepEqual((await readdir(directory)).sort(), ['attempt-1-result.md', 'attempt-2-result.md']);
+
+  const third = { ...step, attempt: 2 }, occupied = resultFileLocation(run, third);
+  await mkdir(occupied.path);
+  await assert.rejects(prepareResultFile(run, third), /destination is occupied/);
+  assert.deepEqual(await readdir(occupied.path), []);
+  const fourth = { ...step, attempt: 3 }, temporary = resultFileLocation(run, fourth).path + '.tmp';
+  await writeFile(temporary, 'unfinished');
+  await assert.rejects(prepareResultFile(run, fourth), /destination is occupied/);
+  assert.equal(await readFile(temporary, 'utf8'), 'unfinished');
+});
+
+test('all CLI programs use the same durable result contract without reading terminals or private provider logs', async () => {
+  for (const agent of ['codex', 'claude', 'gemini', 'custom-cli']) {
+    reset(async command => { assert.equal(command, 'sh', 'Only archive writes are allowed'); return json({}); });
+    const { run, step } = fixture(agent), location = resultFileLocation(run, step);
+    const body = 'UX-1: meaningful findings.\n\n| ID | Evidence |\n|---|---|\n| UX-1 | `src/form.tsx:23` |';
+    files.set(location.path, frame(location, body));
+    const report = await collectStepHandoff(run, step);
+    assert.equal(report.result, body); assert.equal(report.summaryStatus, 'captured');
+    assert.equal(report.resultSource.kind, 'result_file'); assert.equal(report.resultSource.path, location.path);
+    assert.equal(files.get(location.path), frame(location, body), 'Archiving must not overwrite the transport envelope');
+    const prompt = handoffInstruction(run, step, step.prompt);
+    assert.ok(prompt.includes(JSON.stringify(location.path))); assert.match(prompt, /rename it/);
+    assert.doesNotMatch(prompt, /Put your task result.*inside.*final reply|Do not create a separate file/);
+  }
+});
+
+test('missing, empty, partial and wrong-attempt files never become successful results', async () => {
+  const { run, step } = fixture(), location = resultFileLocation(run, step);
+  for (const value of [null, '', `HERDR_HANDOFF_BEGIN_${location.tag}\nPartial`, frame({ tag: 'old-attempt' }, 'Old result')]) {
+    reset(async command => { assert.equal(command, 'sh'); return json({}); });
+    if (value !== null) files.set(location.path, value);
+    const report = await collectStepHandoff(run, step);
+    assert.equal(report.summaryStatus, 'unavailable'); assert.equal(report.result, '');
+    assert.match(report.warnings.join('\n'), /Following steps remain blocked/);
+    assert.equal(report.terminalExcerpt, '', 'No visible terminal text may substitute for the required file');
+  }
+  assert.notEqual(resultFileLocation(run, { ...step, attempt: 1 }).path, location.path);
+  assert.notEqual(resultFileLocation(run, { ...step, attempt: 1 }).tag, location.tag);
+});
+
+test('completion before atomic file promotion is retried without another task or terminal read', async () => {
+  reset(async command => { assert.equal(command, 'sh'); return json({}); });
+  const { run, step } = fixture(), location = resultFileLocation(run, step), pauses = []; let reads = 0;
+  setFileReader(async path => {
+    assert.equal(path, location.path);
+    return ++reads < 3 ? '' : frame(location, 'Durably saved result with its final acceptance check.');
+  });
+  const report = await collectStepHandoff(run, step, () => true, async ms => pauses.push(ms));
+  assert.equal(reads, 3); assert.deepEqual(pauses, [200]); assert.equal(report.summaryStatus, 'captured');
+});
+
+test('a valid file does not bypass Core turn completion; an unwritable destination fails before any agent starts', async () => {
+  const runner = new Runner(), work = { id: 'workflow', name: 'Test', steps: [{ id: 'a', name: 'A', prompt: 'Analyze', agent: 'custom-cli', upstream: [], timeout: 10 }] };
+  const tasks = [], cx = { notify() {}, spawn(fn) { tasks.push(fn(cx)); } };
+  reset(async command => { assert.equal(command, 'sh', 'Do not start an agent when the result destination cannot be prepared'); return { code: 1, stdout: '', stderr: 'permission denied' }; });
+  const run = runner.start(work, [{ key: 'custom-cli', installed: true, run: ['custom-cli'] }]);
+  assert.equal(run.resultProtocol, FILE_RESULT_PROTOCOL);
+  runner.tick(cx); while (tasks.length) await Promise.all(tasks.splice(0));
+  assert.equal(runner.get(run.id).steps[0].status, 'failed');
+  assert.match(runner.get(run.id).steps[0].detail, /permission denied/);
+  const r = fixture(), location = resultFileLocation(r.run, r.step); files.set(location.path, frame(location, 'Available early'));
+  r.step.status = 'running'; r.step.submittedTurn = 1; r.step.launched = Date.now(); r.step.timeout = 10;
+  r.run.owner = runner.owner; r.run.created = Date.now(); state.set('herdr-workflows.runs.v1', [r.run]);
+  runner.accept(r.run.id, r.step.id, { ended: true, reason: 'status', status: 'done', turn: 1 }, 1, cx);
+  assert.equal(runner.get(r.run.id).steps[0].status, 'running'); assert.equal(tasks.length, 0);
+});
+
+test('remote results and local reports retain separate destinations and cleanup ownership', async () => {
+  reset(async () => json({}));
+  const { run, step } = fixture('custom-cli', 'remote');
+  assert.deepEqual(await resolveResultStore(run), run.resultStore);
+  const location = resultFileLocation(run, step); let observed;
+  setFileReader(async (path, options) => { observed = { path, options }; return frame(location, 'Remote result'); });
+  assert.equal((await readResultFile(location)).text, 'Remote result');
+  assert.deepEqual(observed, { path: location.path, options: { on: 'remote' } });
+  rememberArtifacts(run);
+  const owned = state.get(OWNERSHIP)[run.workflow], roots = artifactLocations([], owned);
+  assert.equal(roots.length, 2);
+  assert.ok(roots.some(root => root.machine === null && root.folder === '/desktop/custom-app'));
+  assert.ok(roots.some(root => root.machine === 'remote' && root.folder === '/remote/state/herdr-app'));
+  assert.deepEqual(artifactLocations(roots, owned), roots);
+});
+
+test('remote directory discovery uses the remote host and local custom app homes stay local', async () => {
+  const { run } = fixture('custom-cli', 'remote'); delete run.resultStore;
+  reset(async (command, args, options) => {
+    assert.equal(command, 'sh'); assert.equal(options.on, 'remote');
+    return { code: 0, stdout: '/home/agent/.local/state/herdr-app', stderr: '' };
+  });
+  assert.deepEqual(await resolveResultStore(run), { kind: 'appdata', folder: '/home/agent/.local/state/herdr-app', machine: 'remote', namespace: 'herdr-workflows' });
+  run.machine = null;
+  assert.equal((await resolveResultStore(run)).folder, '/desktop/custom-app');
+});
+
+test('timeout handoffs use the same durable contract with their own phase tag', async () => {
+  reset(async command => { assert.equal(command, 'sh', 'Timeout notes must not scrape a terminal'); return json({}); });
+  const { run, step } = fixture(), checkpoint = newCheckpoint(run, step);
+  assert.ok(checkpoint.resultFile); assert.match(handoffPrompt(checkpoint), /Result file:/);
+  assert.notEqual(checkpoint.resultFile.path, resultFileLocation(run, step).path);
+  files.set(checkpoint.resultFile.path, frame(resultFileLocation(run, step), 'Wrong phase'));
+  assert.equal((await readHandoff(run, step, checkpoint)).notes, '');
+  files.set(checkpoint.resultFile.path, frame(checkpoint.resultFile, 'Completed discovery. Next: verify focus.'));
+  const report = await readHandoff(run, step, checkpoint);
+  assert.match(report.notes, /Next: verify focus/); assert.equal(report.resultSource.kind, 'result_file');
+});
+
+test('oversized result envelopes fail explicitly rather than accepting an incomplete prefix', async () => {
+  reset(); const { run, step } = fixture(), location = resultFileLocation(run, step);
+  files.set(location.path, frame(location, 'x'.repeat(1024 * 1024)));
+  await assert.rejects(readResultFile(location), /too large/);
+});
+
+test('bounded downstream summaries point to the complete durable result instead of silently losing later findings', async () => {
+  reset(async () => json({}));
+  const { run, step } = fixture(), location = resultFileLocation(run, step), lastFinding = 'UX-99: evidence and acceptance check near the end.';
+  files.set(location.path, frame(location, 'Key findings first.\n' + 'Detailed evidence. '.repeat(500) + lastFinding));
+  step.handoff = await collectStepHandoff(run, step);
+  const child = { id: 'join', upstream: [step.id], upstreamContext: 'summary_files', prompt: 'Consolidate findings.' };
+  const packet = withUpstreamContext({ ...run, steps: [step, child] }, child, child.prompt);
+  assert.equal(step.handoff.summaryTruncated, true); assert.match(packet, /Partial parent result: read the complete result file/);
+  assert.ok(packet.includes(JSON.stringify(location.path))); assert.ok(!packet.includes(lastFinding));
+  assert.ok((await readResultFile(location)).text.includes(lastFinding));
+});
+
+test('child signals and incomplete helper groups cannot advance a parent or publish an early result', async () => {
+  const { run, step } = fixture('custom-cli', 'remote'), runner = new Runner(), pending = [];
+  const cx = { spawn(fn) { pending.push(fn(cx)); }, notify() {} };
+  Object.assign(run, { owner: runner.owner, stepDelegation: true });
+  Object.assign(step, { terminal: 'remote/root', status: 'running', submittedTurn: 1, launched: Date.now(), timeout: 20 });
+  const done = { terminal: 'root', ended: true, reason: 'status', status: 'done', turn: 2 };
+  const group = { terminal: 'root', ended: true, reason: 'children', children: [] };
+  let latest = done, groupReads = 0;
+  reset(async (cmd, args) => {
+    if (cmd === 'sh') return json({});
+    assert.equal(cmd, 'hc'); assert.equal(args[1], 'remote/root');
+    if (args.includes('--children')) { groupReads++; return json(group); }
+    return json(latest);
+  }, { coreChildWait: true });
+  state.set('herdr-workflows.runs.v1', [run]);
+  const location = resultFileLocation(run, step);
+  files.set(location.path, frame(location, 'Early result'));
+  for (const terminal of ['child', 'other/root']) {
+    await runner.accept(run.id, step.id, { ...done, terminal }, 1, cx);
+  }
+  assert.equal(groupReads, 0);
+  // The helper was removed before the first group snapshot, and the parent
+  // is already integrating its reply. Its earlier result must stay private.
+  latest = { terminal: 'root', ended: false, reason: 'timeout', status: 'working', turn: 2 };
+  await runner.accept(run.id, step.id, done, 1, cx);
+  assert.equal(runner.get(run.id).steps[0].status, 'running');
+  assert.equal(pending.length, 0);
+  for (const status of ['blocked', 'error']) {
+    group.children = [{ terminal: 'child', ended: true, reason: 'status', status }];
+    await runner.accept(run.id, step.id, done, 1, cx);
+    assert.equal(runner.get(run.id).steps[0].status, 'running');
+    assert.equal(pending.length, 0);
+  }
+  group.children = [{ terminal: 'child', ended: true, reason: 'exit' }];
+  latest = { ...done, turn: 3 };
+  await runner.accept(run.id, step.id, done, 1, cx);
+  assert.equal(pending.length, 0, 'A new parent turn needs a fresh helper check');
+  files.set(location.path, frame(location, 'Parent verified the delegated evidence.'));
+  await runner.accept(run.id, step.id, latest, 1, cx);
+  await Promise.all(pending);
+  assert.equal(runner.get(run.id).steps[0].handoff.result, 'Parent verified the delegated evidence.');
+});
+
+test('an outstanding helper wait cannot finish a cancelled or replaced attempt', async () => {
+  for (const change of ['cancel', 'retry', 'owner']) {
+    const runner = new Runner(), { run, step } = fixture();
+    let release;
+    reset(() => new Promise(resolve => { release = resolve; }), { coreChildWait: true });
+    Object.assign(run, { owner: runner.owner, stepDelegation: true });
+    Object.assign(step, { status: 'running', submittedTurn: 0, launched: Date.now(), timeout: 10 });
+    state.set('herdr-workflows.runs.v1', [run]);
+    const waiting = runner.accept(run.id, step.id, { terminal: step.terminal, ended: true, reason: 'status', status: 'done', turn: 1 }, 0,
+      { spawn() { assert.fail('Stale wait must not start result collection'); } });
+    if (change === 'retry') runner.update(run.id, step.id, { attempt: 1 });
+    else runner.update(run.id, null, change === 'cancel' ? { cancelled: true } : { owner: 'other' });
+    release(json({ terminal: step.terminal, ended: true, reason: 'children', children: [] }));
+    await waiting;
+    assert.equal(runner.get(run.id).steps[0].status, 'running');
+  }
+});

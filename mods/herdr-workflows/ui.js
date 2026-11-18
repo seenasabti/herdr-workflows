@@ -9,7 +9,7 @@ export function workflowTheme() {
     nodeAccent: "#fab387", nodeAccentForeground: "#11111b" };
 }
 
-export const titles = { queued: "Queued", launching: "Starting", submitting: "Starting", running: "Running", needs_input: "Needs input", saving_context: "Saving handoff", timing_out: "Saving & stopping", complete: "Complete", failed: "Failed", timeout: "Timed out", cancelled: "Cancelled", cancelling: "Stopping" };
+export const titles = { queued: "Queued", launching: "Starting", submitting: "Starting", running: "Running", needs_input: "Needs input", result_missing: "Result missing", saving_context: "Saving handoff", timing_out: "Saving & stopping", complete: "Complete", failed: "Failed", timeout: "Timed out", cancelled: "Cancelled", cancelling: "Stopping" };
 export function tint(base, color, amount = 0.12) {
   if (!/^#[a-f\d]{6,8}$/i.test(base ?? "") || !/^#[a-f\d]{6,8}$/i.test(color ?? "")) return base;
   return "#" + [1, 3, 5].map(i => Math.round(parseInt(base.slice(i, i + 2), 16) * (1 - amount) + parseInt(color.slice(i, i + 2), 16) * amount).toString(16).padStart(2, "0")).join("");
@@ -17,11 +17,11 @@ export function tint(base, color, amount = 0.12) {
 export const icon = (name, size = 15) => svg(`mods/herdr-workflows/icons/${name}.svg`).size(size).flex_none();
 export function colorFor(status) {
   const t = workflowTheme();
-  return ["failed", "timeout", "timing_out", "needs_input"].includes(status) ? t.blocked
+  return ["failed", "timeout", "timing_out", "needs_input", "result_missing"].includes(status) ? t.blocked
     : status === "complete" ? t.done : ["running", "launching", "submitting", "saving_context"].includes(status) ? t.working : t.muted;
 }
 export function statusIcon(status, size = 13) {
-  const name = status === "complete" ? "check" : ["failed", "needs_input", "timeout"].includes(status) ? "alert"
+  const name = status === "complete" ? "check" : ["failed", "needs_input", "result_missing", "timeout"].includes(status) ? "alert"
     : ["running", "launching", "submitting", "saving_context", "timing_out", "cancelling"].includes(status) ? "spinner" : status === "cancelled" ? "stop" : "clock";
   return icon(name, size).text_color(colorFor(status)).when(name === "spinner", el => el.spin(1000));
 }
@@ -55,6 +55,6 @@ export function section(title, description) {
 export function runStatus(r) {
   if (r.cancelError) return "failed";
   if (r.cancelled) return r.steps.some(s => s.status === "cancelling") ? "cancelling" : "cancelled";
-  for (const status of ["timing_out", "needs_input", "failed", "timeout", "saving_context", "running", "submitting", "launching", "queued"]) if (r.steps.some(s => s.status === status)) return status;
+  for (const status of ["timing_out", "needs_input", "result_missing", "failed", "timeout", "saving_context", "running", "submitting", "launching", "queued"]) if (r.steps.some(s => s.status === status)) return status;
   return r.steps.every(s => s.status === "complete") ? "complete" : "cancelled";
 }

@@ -74,6 +74,24 @@ test('Activity cards keep their natural height so the outer Activity area can sc
   assert.ok(Object.hasOwn(view.runCard(run).values, 'flex_none'));
 });
 
+test('missing results expose recapture without task retry; only completed final steps expose rerun', () => {
+  const run = fixture(), view = setup([run]), calls = [];
+  run.steps[0].status = 'result_missing'; run.steps[0].detail = 'Result missing; following steps wait.';
+  view.runner.recapture = (...args) => calls.push(['recapture', ...args]);
+  const missing = view.runCard(run), action = find(missing, 'wf-recapture-run-map');
+  assert.ok(action); assert.ok(strings(missing).includes('Result missing'));
+  assert.equal(find(missing, 'wf-retry-run-map'), undefined);
+  assert.equal(find(missing, 'wf-rerun-run-map'), undefined);
+  const cx = { notify() {} }; action.handlers.click[0]({}, cx);
+  assert.deepEqual(calls, [['recapture', 'run', 'map', cx]]);
+  run.steps[0].status = 'complete'; run.steps[0].handoff.summaryStatus = 'unavailable';
+  assert.ok(find(view.runCard(run), 'wf-recapture-run-map'), 'legacy completed missing results remain recoverable');
+  run.steps[0].handoff.summaryStatus = 'captured';
+  assert.ok(find(view.runCard(run), 'wf-rerun-run-map'));
+  run.steps.push({ id: 'join', name: 'Join', status: 'queued', upstream: ['map'] });
+  assert.equal(find(view.runCard(run), 'wf-rerun-run-map'), undefined);
+});
+
 
 test('wheel scrolling inside Results and Reports moves only the inner native scroller', () => {
   const run = fixture(), view = setup([run]);

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validate, ordered, ready, completed, argvFor, isChain, reorderSteps } from '../mods/herdr-workflows/graph.js';
+import { validate, ordered, ready, readySteps, MAX_PARALLEL_STEPS, completed, argvFor, isChain, reorderSteps } from '../mods/herdr-workflows/graph.js';
 const s = (id, upstream = [], status = 'queued') => ({ id, name: id, prompt: 'Prompt ' + id, agent: 'codex', model: '', timeout: 30, upstream, status });
 
-test('branches and joins wait for every parent and launch one step at a time', () => {
+test('legacy runs retain sequential execution and joins wait for every parent', () => {
   const run = { steps: [s('join', ['left', 'right']), s('right', ['root']), s('root'), s('left', ['root'])] };
   assert.equal(ready(run).id, 'root');
   run.steps[2].status = 'running'; assert.equal(ready(run), null);
@@ -92,4 +92,26 @@ test('reordering handles boundaries and refuses broken graphs', () => {
   assert.throws(() => reorderSteps(steps, 'unknown', 0), /Select a step/);
   assert.throws(() => reorderSteps([s('a', ['b']), s('b', ['a'])], 'a', 1), /Fix the workflow/);
   assert.deepEqual(reorderSteps(steps, 'a', 0), steps);
+});
+
+test('ready branches fill free slots by saved priority, including while a sibling needs input', () => {
+  const steps = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => s(id));
+  const join = { ...s('join', ['a', 'b']), upstreamContext: 'summary_files' };
+  const run = { maxParallelSteps: MAX_PARALLEL_STEPS, captureResults: true, steps: [join, ...steps] };
+  const readyIds = () => readySteps(run).map(step => step.id);
+  assert.deepEqual(readyIds(), ['a', 'b', 'c', 'd']);
+  ['running', 'needs_input', 'submitting', 'saving_context'].forEach((status, i) => { steps[i].status = status; });
+  assert.deepEqual(readyIds(), []);
+  steps[0].status = 'complete'; steps[0].handoff = { summaryStatus: 'captured' };
+  assert.deepEqual(readyIds(), ['e']);
+  steps[1].status = 'complete';
+  assert.deepEqual(readyIds(), ['e', 'f'], 'every required parent result must exist before join');
+  steps[1].handoff = { summaryStatus: 'captured' };
+  assert.deepEqual(readyIds(), ['join', 'e']);
+  for (const status of ['failed', 'result_missing', 'timing_out', 'timeout', 'cancelling']) {
+    steps[3].status = status;
+    assert.deepEqual(readyIds(), []);
+  }
+  steps[3].status = 'complete'; delete run.maxParallelSteps;
+  assert.deepEqual(readyIds(), [], 'an old run retains its single occupied slot');
 });

@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 registerHooks({ resolve(specifier, context, next) {
   return specifier === 'herdr' ? { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true } : next(specifier, context);
 } });
-const { reset } = await import('./herdr-stub.js');
+const { reset, saveAgentResult } = await import('./herdr-stub.js');
 const { withTaskContext } = await import('../mods/herdr-workflows/task-context.js');
 const { retryPrompt } = await import('../mods/herdr-workflows/checkpoint.js');
 const { Runner } = await import('../mods/herdr-workflows/runner.js');
@@ -85,7 +85,7 @@ test('runner submits the packet from the frozen run to each fresh terminal and s
     if (args[0] === 'read') return { code: 0, stdout: outputs.get(args.at(-1)) ?? '', stderr: '' };
     if (args[0] === 'send') {
       const tag = args.at(-1).match(/^Handoff tag: ("[^\n]+")$/m);
-      if (tag) outputs.set(args.at(-2), `HERDR_HANDOFF_BEGIN_${JSON.parse(tag[1])}\nOwn task completed.\nHERDR_HANDOFF_END_${JSON.parse(tag[1])}`);
+      if (tag) outputs.set(args.at(-2), saveAgentResult(args.at(-1), 'Own task completed.'));
       return result({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } });
     }
     assert.fail('Unexpected command: ' + cmd + ' ' + args.join(' '));
@@ -103,6 +103,8 @@ test('runner submits the packet from the frozen run to each fresh terminal and s
   const final = runner.get(run.id);
   for (let i = 0; i < final.steps.length; i++) {
     assert.equal(sends[i].at(-1), final.steps[i].submittedPrompt);
+    assert.match(final.steps[i].submittedPrompt, /may spawn subagents/);
+    assert.match(final.steps[i].submittedPrompt, /Only you publish the workflow handoff/);
     assert.match(sends[i].at(-1), /Workflow: "Original workflow"/);
     assert.doesNotMatch(sends[i].at(-1), /Edited afterwards|Changed title/);
     assert.ok(sends[i].at(-1).includes(final.steps[i].prompt));
