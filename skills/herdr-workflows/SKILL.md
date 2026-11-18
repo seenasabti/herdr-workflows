@@ -1,13 +1,17 @@
 ---
 name: herdr-workflows
-description: Turn a requested outcome into a saved, editable workflow in Herdr Desktop. Use when asked to create a Herdr workflow or agent execution graph; ordinary project work does not by itself request workflow creation.
+description: Design and save an editable workflow in Herdr Desktop when the user asks for a Herdr workflow or invokes $herdr-workflows with a task. Project actions in that request describe steps for a future run. Ordinary project requests alone do not trigger this skill.
 ---
 
 # Create a Herdr workflow
 
-Translate the requested outcome into an executable workflow and save it to Herdr's Library. Creating a workflow does not authorize running it or implementing its steps.
+When a user says “use $herdr-workflows to …”, the default deliverable is a workflow saved in Herdr’s Library. Read the project as needed to design the steps. Put the requested actions, their sequence, and the definition of done into the step prompts, even when the user addresses you directly across several sentences.
 
-Read [references/workflow-input.md](references/workflow-input.md) for execution context, the definition schema, submission contract and examples. Inspect the target project's instructions and relevant code enough to write useful prompts. Preserve the user's outcome, task type and chosen agents/models; include implementation only when requested. Ask only about missing information that materially changes the workflow.
+For example, “Use $herdr-workflows to upgrade everything. Commit and push often. Afterward, list the missing features and implement them” calls for upgrade, planning, and implementation steps with Git checkpoints. Complete the authoring task when Herdr confirms the save. Keep dependency installs, project edits, service startup, commits, and pushes for the executors.
+
+An explicit instruction such as “then run the saved workflow now” authorizes a Herdr run. A separate instruction such as “fix the typo in this checkout now, then create a workflow for the upgrade” assigns only that fix to the current session. Broad discretion such as “do what you need” applies within the requested workflow scope.
+
+Read [references/workflow-input.md](references/workflow-input.md) for execution context, the definition schema, submission contract and examples. Inspect the target project's instructions and relevant code enough to write useful prompts. Preserve the user's outcome, task type and chosen agents/models. Include implementation steps when the requested outcome calls for them. Ask only about missing information that materially changes the workflow.
 
 Each step runs in a fresh agent session, without the creator's conversation. Every prompt must identify the project and overall outcome, assign that step's exact scope, and supply the requirements, boundaries, expected output and concrete checks it needs. Name relevant files when known. References to "the request" or "the earlier plan" are insufficient unless that input is explicitly supplied or assigned as an accessible artifact. Describe the project task, not an invocation of this creation skill or instructions to create, run or schedule the other steps; Herdr handles orchestration.
 
