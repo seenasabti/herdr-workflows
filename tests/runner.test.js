@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import { dirname } from 'node:path';
 registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
   return next(specifier, context);
@@ -17,7 +18,7 @@ function context() {
   const cx = { notify() {}, spawn(fn) { pending.push(fn(cx)); } };
   return { cx, pending, async flush() { while (pending.length) await Promise.all(pending.splice(0)); } };
 }
-test('runner waits for readiness, submits one task packet, and launches B once after A', async () => {
+test('runner waits for readiness, captures a Claude step, and launches its Codex dependent once', async () => {
   const calls = [], outputs = new Map(); let tab = 0;
   reset(async (cmd, args) => {
     calls.push([cmd, ...args]);
@@ -33,10 +34,17 @@ test('runner waits for readiness, submits one task packet, and launches B once a
     }
     throw new Error('Unexpected call');
   });
-  const r = new Runner(), { cx, flush } = context(), run = r.start(w, agents);
-  assert.throws(() => r.start(w, agents), /already running/);
+  const workflow = { ...w, steps: [{ ...w.steps[0], agent: 'claude' }, w.steps[1]] };
+  const claude = { key: 'claude', name: 'Claude Code', installed: true, run: ['team-claude', '--permission-mode', 'default'], modelFlag: '--model' };
+  const programs = [...agents, claude];
+  const r = new Runner(), { cx, flush } = context(), run = r.start(workflow, programs);
+  assert.throws(() => r.start(workflow, programs), /already running/);
   r.tick(cx); r.tick(cx); await flush();
   assert.equal(tab, 1); assert.equal(r.get(run.id).steps[0].status, 'complete');
+  const firstLaunch = JSON.parse(calls.find(x => x[0] === 'herdr-app')[3]);
+  const firstLocation = resultFileLocation(run, run.steps[0]);
+  assert.deepEqual(firstLaunch.argv, [...claude.run, '--model', 'first', '--add-dir', dirname(firstLocation.path)]);
+  assert.equal(r.get(run.id).steps[0].handoff.resultSource.path, firstLocation.path);
   const firstSend = calls.find(x => x[1] === 'send');
   assert.equal(firstSend.at(-2), 't1');
   assert.equal(firstSend.at(-1), r.get(run.id).steps[0].submittedPrompt);
@@ -47,7 +55,7 @@ test('runner waits for readiness, submits one task packet, and launches B once a
   const secondLaunch = JSON.parse(calls.filter(x => x[0] === 'herdr-app')[1][3]);
   assert.equal(secondLaunch.folder, '/worktree'); assert.equal(secondLaunch.space, 'space');
   const location = resultFileLocation(run, run.steps[1]);
-  assert.deepEqual(secondLaunch.argv, ['codex', '--no-daemon', '--model', 'second', '--add-dir', location.path.slice(0, location.path.lastIndexOf('/'))]);
+  assert.deepEqual(secondLaunch.argv, ['codex', '--no-daemon', '--model', 'second', '--add-dir', dirname(location.path)]);
 });
 test('blocked startup never submits a prompt or launches B; cancel kills only its terminal', async () => {
   const calls = []; let stopped = false;

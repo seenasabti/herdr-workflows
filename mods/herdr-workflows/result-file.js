@@ -38,7 +38,7 @@ mv -f -- "$2.tmp" "$2"`,
       "herdr-prepare-result", directory, location.path], { on: location.machine, timeout: 4000 });
     if (result.code !== 0) throw new Error(result.stderr || `Could not prepare the result file at ${location.path}.`);
   });
-  if (step.agent === "codex" || /(^|[\\/])codex(?:\.exe)?$/.test(step.argv[0])) {
+  if (["codex", "claude"].includes(step.agent) || /(^|[\\/])(?:codex|claude)(?:\.exe)?$/.test(step.argv[0])) {
     // Keep the launcher and its sandbox policy intact. Both completion and
     // timeout files use this step's directory, including on remote machines.
     if (!step.argv.some((arg, i) => arg === "--add-dir=" + directory || arg === "--add-dir" && step.argv[i + 1] === directory)) {

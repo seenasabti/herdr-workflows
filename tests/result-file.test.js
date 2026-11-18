@@ -55,6 +55,24 @@ test('workspace-write launchers receive the prepared step directory on the agent
   assert.equal(await readFile(temporary, 'utf8'), 'unfinished');
 });
 
+test('a custom Claude executable gets its remote result directory once across retries', async () => {
+  const { run, step } = fixture('team-agent', 'remote');
+  const directory = dirname(resultFileLocation(run, step).path);
+  reset(async (command, args, options) => {
+    assert.equal(command, 'sh');
+    assert.equal(options.on, 'remote');
+    assert.equal(args.at(-2), directory);
+    return json({});
+  });
+  step.argv = ['/opt/tools/claude', '--permission-mode', 'default', '--add-dir', '/shared docs'];
+  const argv = await prepareResultFile(run, step);
+  assert.deepEqual(argv, [...step.argv, '--add-dir', directory]);
+  assert.equal(dirname(resultFileLocation(run, step, 'timeout').path), directory);
+  assert.deepEqual(await prepareResultFile(run, { ...step, attempt: 1, argv }), argv);
+  const other = { ...step, argv: ['/opt/tools/custom-cli'] };
+  assert.deepEqual(await prepareResultFile(run, other), other.argv);
+});
+
 test('all CLI programs use the same durable result contract without reading terminals or private provider logs', async () => {
   for (const agent of ['codex', 'claude', 'gemini', 'custom-cli']) {
     reset(async command => { assert.equal(command, 'sh', 'Only archive writes are allowed'); return json({}); });
