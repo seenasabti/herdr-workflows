@@ -40,6 +40,8 @@ The Workflows panel uses Catppuccin Peach for node selection highlights. Action 
 2. Select each step to configure its prompt and agent. Use **Wait for other steps** to set dependencies and upstream context.
 3. Use the **Save icon**, then **Run** in your selected space and worktree. Follow progress in **Activity**.
 
+Hover over a step in Graph or List to read its prompt preview. Expand a run in **Activity** to see the preview captured for each step. To write your own summary, start the prompt with `TL;DR:` and a short sentence on the same line. Older prompts show a short excerpt.
+
 Open **Library** to select a saved workflow. Opening preserves the previous draft in Library and does not start a run. The saved list scrolls within a bounded area, with a visible scrollbar; the header and New workflow/Duplicate actions stay outside it.
 
 Drag the divider between the workflow map and step settings to adjust their heights. The split is remembered in both Graph and List views.

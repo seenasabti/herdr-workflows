@@ -4,7 +4,7 @@ import { shared, setShared, spaces, run, checking, nextCommand, readTextFile, ap
 import { copy, uid, step, workflow, validate, ordered, isChain, reorderSteps, restoreRemovedStep, activeStates, hasUnfinishedRun } from "./graph.js";
 import { executionOptions, normalizeSpeed, tuningSummary } from "./execution.js";
 import { Runner, RUNS, CAPS, LIBRARY, DRAFT, discover } from "./runner.js";
-import { workflowTheme, titles, icon, tint, colorFor, statusIcon, badge, button, label, hint, section, runStatus } from "./ui.js";
+import { workflowTheme, titles, icon, tint, colorFor, statusIcon, badge, button, label, hint, section, runStatus, promptPreviews } from "./ui.js";
 import { nodeView, zoomGraph } from "./node-view.js";
 import { CONTEXT_OPTIONS, contextMode } from "./context.js";
 import { AutoDismissNotices } from "./notices.js";
@@ -36,7 +36,7 @@ export default class Workflows extends View {
     this.handle = cx.focus_handle();
     this.inputs = {};
     for (const key of ["workflow", "name", "model", "timeout", "prompt"]) {
-      const input = key === "prompt" ? TextareaState.new({ rows: 6, placeholder: "Describe this step’s task. Workflow context is added automatically." }) : InputState.new();
+      const input = key === "prompt" ? TextareaState.new({ rows: 6, placeholder: "Start with a TL;DR: line, then describe the task." }) : InputState.new();
       input.on("change", (_e, cx) => {
         if (this.loading) return;
         const s = this.w.steps.find(s => s.id === this.selected);
@@ -411,6 +411,7 @@ export default class Workflows extends View {
   }
   linearView(latest) {
     const t = workflowTheme(), steps = ordered(this.w.steps);
+    const previews = promptPreviews(steps);
     return v_flex().id("wf-graph").flex_1().min_h(0).min_w(0).overflow_y_scrollbar().track_scroll(this.graphScroll).px(12).pb(8)
         .children(steps.map((s, i) => {
           const selected = s.id === this.selected, live = latest?.steps.find(x => x.id === s.id);
@@ -425,7 +426,7 @@ export default class Workflows extends View {
             .child(Button.new(`wf-step-${s.id}`).w_full().min_w(0).px(10).py(9).gap(9).flex().items_center().rounded(9)
               .border_1().border_color(selected ? t.nodeAccent : t.border).bg(selected ? tint(t.surface, t.nodeAccent, 0.07) : t.surface)
               .hover(el => el.bg(selected ? tint(t.surface, t.nodeAccent, 0.11) : t.hover)).focus(el => el.border_color(t.nodeAccent))
-              .accessibility_label(`Edit ${s.name || "unnamed step"}`).selected(selected).tooltip(`Edit ${s.name || "step"}`)
+              .accessibility_label(`Edit ${s.name || "unnamed step"}`).selected(selected).tooltip(`Edit ${s.name || "step"}\n${previews.get(s.id)}`)
               .on_click((_e, cx) => { this.select(s.id); cx.notify(); })
               .child(div().size(28).flex_none().flex().items_center().justify_center().rounded(8)
                 .bg(selected ? t.nodeAccent : t.raised).text_color(selected ? t.nodeAccentForeground : t.muted).text_size(11).font_semibold().child(String(i + 1).padStart(2, "0")))
@@ -530,6 +531,7 @@ export default class Workflows extends View {
     const expanded = this.expanded[r.id] ?? active;
     const canRerun = expanded && status === "complete" && !deletion && !hasUnfinishedRun(all, r.workflow, r.space, r.id);
     const date = new Date(r.created).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const previews = expanded ? promptPreviews(r.steps) : null;
     return v_flex().min_w(0).flex_none().rounded(10).border_1().border_color(["needs_input", "result_missing", "failed", "timing_out", "timeout"].includes(status) ? tint(t.border, t.blocked, 0.4) : t.border).bg(t.surface)
       .child(h_flex().items_start().min_w(0)
         .child(Button.new(`wf-run-${r.id}`).flex_1().min_w(0).p(12).gap(9).flex().items_start().rounded(9).text_color(t.foreground)
@@ -562,6 +564,7 @@ export default class Workflows extends View {
               .child(div().size(21).flex_none().flex().items_center().justify_center().rounded(6).bg(t.raised).text_color(t.muted).text_size(10).child(String(i + 1)))
               .child(div().min_w(0).flex_1().text_size(12).font_medium().truncate().child(s.name))
               .child(badge(s.status, s.status === "timing_out" ? s.timeoutError ? "Stop failed" : s.timeoutPhase === "checkpoint" ? "Saving progress" : "Stopping agent" : titles[s.status])))
+            .child(div().min_w(0).whitespace_normal().text_size(11).line_height(1.4).text_color(t.muted).child(previews.get(s.id)))
             .when(Boolean(detail), el => el.child(div().text_size(11).line_height(1.4).text_color(attention ? colorFor(s.status) : t.muted).child(detail)))
             .when(s.status !== "complete" && Boolean(tuningSummary(s)), el => el.child(hint(tuningSummary(s))))
             .when(s.upstream.length > 0 && s.upstreamContext && s.upstreamContext !== "off", el => el.child(hint(`${CONTEXT_OPTIONS.find(o => o.id === s.upstreamContext)?.name ?? "Context"} from ${s.upstream.map(id => r.steps.find(p => p.id === id)?.name ?? "upstream step").join(" + ")}`)))

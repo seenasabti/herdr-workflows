@@ -24,6 +24,25 @@ function setup(runs = [fixture()]) {
 const find = (tree, id) => pathTo(tree, node => node.id === id)?.at(-1);
 function strings(node) { return typeof node === 'string' ? node : (node?.nodes ?? []).map(strings).join(''); }
 
+test('expanded Activity previews the saved run prompts alongside step status', () => {
+  const run = fixture(), step = run.steps[0];
+  step.prompt = 'TL;DR: Map the review journey.\n\nRead every screen and inspect the tests.';
+  step.submittedPrompt = 'Runtime framing and upstream results';
+  const longWord = '🔍'.repeat(200);
+  run.steps.push({ id: 'verify', name: 'Verify', prompt: longWord, upstream: ['map'], status: 'queued' });
+  const view = setup([run]);
+  view.w = { steps: [{ ...step, prompt: 'TL;DR: An edited draft.' }] };
+  const preview = strings(view.runCard(run));
+  assert.ok(preview.includes('TL;DR · Map the review journey.'));
+  assert.ok(preview.includes('TL;DR · ' + '🔍'.repeat(179) + '…'));
+  assert.ok(preview.includes('Queued to start'));
+  for (const absent of [longWord, 'Read every screen', step.submittedPrompt, 'An edited draft.']) {
+    assert.ok(!preview.includes(absent));
+  }
+  view.expanded[run.id] = false;
+  assert.ok(!strings(view.runCard(run)).includes('TL;DR'));
+});
+
 test('long Result and Report bodies have bounded native viewports around unshrunk complete text', () => {
   const run = fixture(), view = setup([run]), card = view.runCard(run);
   for (const [id, text] of [

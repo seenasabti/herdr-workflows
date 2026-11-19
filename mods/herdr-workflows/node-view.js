@@ -1,7 +1,7 @@
 import { div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, Button } from "gpui-base";
 import { layoutGraph, graphCamera, zoomCamera, revealNode } from "./diagram.js";
-import { workflowTheme, icon, tint, colorFor, titles, statusIcon } from "./ui.js";
+import { workflowTheme, icon, tint, colorFor, titles, statusIcon, promptPreviews } from "./ui.js";
 import { tuningSummary } from "./execution.js";
 
 const pathElement = (path, color, width, height) => window.paint_path(path.build(), color).absolute().left(0).top(0).w(width).h(height);
@@ -24,6 +24,7 @@ export function nodeView(view, latest, height) {
   }
   view.graphFrame = { layout, width, height, camera };
   const point = p => ({ x: p.x * camera.scale + camera.x, y: p.y * camera.scale + camera.y });
+  const previews = promptPreviews(view.w.steps);
   const strokes = new Map(), arrows = new Map();
   for (const edge of layout.edges) {
     const parentStatus = latest?.steps.find(s => s.id === edge.from)?.status;
@@ -85,7 +86,7 @@ export function nodeView(view, latest, height) {
       const incomplete = n.invalid || !s.name.trim() || !s.prompt.trim() || !s.agent;
       const model = agent?.models?.find(m => m.id === s.model)?.name ?? (s.model || "Default model");
       const scale = camera.scale, compact = scale < 0.7, p = point(n);
-      const tooltip = `${s.name || "Unnamed step"}\nRun order: ${n.index + 1} of ${layout.nodes.length}\n${agent?.name ?? (s.agent || "Choose an agent")} · ${model}${tuningSummary(s) ? "\n" + tuningSummary(s) : ""}${live ? "\n" + titles[live.status] : incomplete ? "\nNeeds setup" : ""}\nSelect to edit settings`;
+      const tooltip = `${s.name || "Unnamed step"}\n${previews.get(s.id)}\nRun order: ${n.index + 1} of ${layout.nodes.length}\n${agent?.name ?? (s.agent || "Choose an agent")} · ${model}${tuningSummary(s) ? "\n" + tuningSummary(s) : ""}${live ? "\n" + titles[live.status] : incomplete ? "\nNeeds setup" : ""}\nSelect to edit settings`;
       const node = Button.new(`wf-node-${n.id}`).absolute().left(p.x).top(p.y).w(n.width * scale).h(n.height * scale).min_w(0)
         .px(Math.max(5, 10 * scale)).py(6 * scale).rounded(Math.max(5, 9 * scale)).flex().flex_col().items_start().justify_center().gap(compact ? 3 : 5)
         .border_1().border_color(selected ? t.nodeAccent : n.invalid ? t.blocked : t.border)

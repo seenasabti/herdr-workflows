@@ -58,7 +58,7 @@ This example assumes inspection found Taskboard's task-list component and the pa
       "id": "implement",
       "name": "Add the completed-task filter",
       "agent": "codex",
-      "prompt": "Project: Taskboard, a React/TypeScript task-list app. Outcome: let users hide completed tasks without losing them. Read the project instructions and inspect src/tasks/TaskList.tsx and its existing tests. Implement a labelled Hide completed checkbox, initially unchecked. When checked, show only incomplete tasks; unchecking restores every task in its original order. Change the view only: preserve task data, persistence and existing task actions. Show No active tasks when the filter is checked and no tasks remain visible; preserve the existing empty state when unchecked. Keep other UI unchanged. Add focused tests for the default view, toggling, all-complete data and preservation of task data/order. Run npm run typecheck, npm test -- --run and npm run lint. In your final reply give changed files, checks/results and remaining limitations for review. Perform this implementation step only; Herdr handles the workflow.",
+      "prompt": "TL;DR: Add a checkbox that hides completed tasks and test that toggling it preserves task order and data.\n\nProject: Taskboard, a React/TypeScript task-list app. Outcome: let users hide completed tasks without losing them. Read the project instructions and inspect src/tasks/TaskList.tsx and its existing tests. Implement a labelled Hide completed checkbox, initially unchecked. When checked, show only incomplete tasks; unchecking restores every task in its original order. Change the view only: preserve task data, persistence and existing task actions. Show No active tasks when the filter is checked and no tasks remain visible; preserve the existing empty state when unchecked. Keep other UI unchanged. Add focused tests for the default view, toggling, all-complete data and preservation of task data/order. Run npm run typecheck, npm test -- --run and npm run lint. In your final reply give changed files, checks/results and remaining limitations for review. Perform this implementation step only; Herdr handles the workflow.",
       "upstream": [],
       "timeout": 30
     },
@@ -66,7 +66,7 @@ This example assumes inspection found Taskboard's task-list component and the pa
       "id": "review",
       "name": "Review the completed-task filter",
       "agent": "codex",
-      "prompt": "Project: Taskboard, a React/TypeScript task-list app. Outcome: let users hide completed tasks without losing them. Review only; do not edit the implementation. Read project instructions, the direct-parent handoff and src/tasks/TaskList.tsx with its tests. Verify that a labelled Hide completed checkbox starts unchecked, checking it shows only incomplete tasks, and unchecking restores every task in original order. Task data, persistence and existing actions must remain intact. No active tasks should appear for an empty filtered view; the existing unfiltered empty state should remain. Check keyboard access and tests for toggling, all-complete data and data/order preservation. Run the relevant existing tests and, as needed, npm run typecheck and npm run lint. Return findings with severity, file:line, failing scenario and recommended correction, plus checks/results and remaining limits; state explicitly if no defects were found. Do not implement fixes or orchestrate other steps.",
+      "prompt": "TL;DR: Review the completed-task filter for keyboard access, correct empty states and preservation of task data.\n\nProject: Taskboard, a React/TypeScript task-list app. Outcome: let users hide completed tasks without losing them. Review only; do not edit the implementation. Read project instructions, the direct-parent handoff and src/tasks/TaskList.tsx with its tests. Verify that a labelled Hide completed checkbox starts unchecked, checking it shows only incomplete tasks, and unchecking restores every task in original order. Task data, persistence and existing actions must remain intact. No active tasks should appear for an empty filtered view; the existing unfiltered empty state should remain. Check keyboard access and tests for toggling, all-complete data and data/order preservation. Run the relevant existing tests and, as needed, npm run typecheck and npm run lint. Return findings with severity, file:line, failing scenario and recommended correction, plus checks/results and remaining limits; state explicitly if no defects were found. Do not implement fixes or orchestrate other steps.",
       "upstream": ["implement"],
       "upstreamContext": "summary_files",
       "timeout": 20
@@ -79,19 +79,36 @@ This example assumes inspection found Taskboard's task-list component and the pa
 
 ## Analysis-only example
 
-A narrow analysis can be one step. Its assessment can go directly into the runtime result file while the repository stays untouched.
+In this example, finding and operating the control calls for different evidence than understanding the filtered list. Each walkthrough supplies a short set of observations to the agent writing the assessment. Choose a split that suits the question and the evidence available.
 
 ```json
 {
   "name": "Assess Taskboard's completed-task filter",
   "steps": [
     {
-      "id": "assess",
-      "name": "Assess filter usability",
+      "id": "control",
+      "name": "Inspect the filter control",
       "agent": "codex",
-      "prompt": "Project: Taskboard, a React/TypeScript task-list app. Outcome: assess whether users can discover and understand its completed-task filter. Analysis only: read project instructions, src/tasks/TaskList.tsx, its styles and tests; do not modify the repository. If an existing local preview and browser tools are available, inspect the labelled checkbox, keyboard focus, filtered/unfiltered empty states and narrow layout. Do not install tooling or change live data. Return a concise usability assessment with prioritized findings, route or file:line evidence, expected versus observed behavior, impact, scoped recommendations and verification criteria. Distinguish browser observations from source-based concerns and list checks that could not run. This is expert analysis, not measured user research. Save the findings in the step result and summarize them in your final reply. Keep the repository unchanged.",
+      "prompt": "TL;DR: Check whether users can find, understand and operate the completed-task filter.\n\nAssess the completed-task filter in Taskboard, a React/TypeScript task-list app. This is a read-only usability review. Focus on the checkbox label, placement, keyboard focus and activation. Inspect src/tasks/TaskList.tsx, its styles and relevant tests. Use an existing local preview if available. Record what you could verify, the route or file location, and any gaps. Distinguish observed behavior from conclusions drawn from source. Save a compact handoff and the evidence in your step result.",
       "upstream": [],
-      "timeout": 20
+      "timeout": 15
+    },
+    {
+      "id": "states",
+      "name": "Inspect filtered list states",
+      "agent": "codex",
+      "prompt": "TL;DR: Check whether the filtered list and its empty states make it clear which tasks are visible.\n\nAssess the completed-task filter in Taskboard, a React/TypeScript task-list app. This is a read-only usability review. Trace the mixed, all-complete and empty lists when the filter changes. Inspect the rendering branches in src/tasks/TaskList.tsx and their tests. For each state, identify what the user sees and how they can return to the full list. Save a compact handoff with file locations and gaps, followed by your evidence in the step result.",
+      "upstream": [],
+      "timeout": 15
+    },
+    {
+      "id": "assess",
+      "name": "Prioritize usability findings",
+      "agent": "codex",
+      "prompt": "TL;DR: Combine the control and list-state findings into a prioritized usability assessment.\n\nWrite a read-only assessment of Taskboard’s completed-task filter using the direct-parent handoffs from control and states. Prioritize issues by their impact on finding the filter, operating it or understanding the list. For each issue, give the evidence location, proposed improvement and a way to verify it. Check each conclusion against the cited evidence and identify gaps. Distinguish browser observations from source-based findings. Save the assessment in your step result.",
+      "upstream": ["control", "states"],
+      "upstreamContext": "summary_files",
+      "timeout": 15
     }
   ]
 }
@@ -105,7 +122,7 @@ A narrow analysis can be one step. Its assessment can go directly into the runti
 | `steps` | 1–50 step objects. |
 | `id` | Unique step ID: letters, digits, `_` or `-`, at most 64 characters. No `constructor`, `prototype` or `__proto__`. |
 | `name` (step) | Nonblank, at most 120 characters. |
-| `prompt` | Nonblank, at most 16,000 characters. |
+| `prompt` | Nonblank, at most 16,000 characters including the opening `TL;DR:` line and full instructions. |
 | `agent` | Installed program key, nonblank, at most 80 characters. |
 | `upstream` | Array of existing step IDs. No duplicate edges, self-links or cycles. Array order of steps sets priority among ready steps. |
 | `model` | Optional model ID, at most 200 characters; empty uses CLI configuration. |
