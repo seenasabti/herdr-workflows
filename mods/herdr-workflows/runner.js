@@ -1,6 +1,6 @@
 import { exec, spaces, focused, panes, shared, setShared, terminals, machines, checking, knownAgents, readTextFile, home } from "herdr";
 import { copy, uid, occupiesSlot, readySteps, MAX_PARALLEL_STEPS, validate, argvFor, completed, activeStates, hasUnfinishedRun } from "./graph.js";
-import { catalogModels, configuredModel, codexSubagentFeature, claudeEfforts } from "./execution.js";
+import { catalogModels, configuredModel, codexSubagentFeature, claudeEfforts, claudeCatalogModels } from "./execution.js";
 import { CHECKPOINT_GRACE, newCheckpoint, captureProgress, saveCheckpoint, handoffPrompt, readHandoff, retryPrompt } from "./checkpoint.js";
 import { contextMode, needsHandoff, needsFileTracking, snapshotWorktree, handoffInstruction, collectStepHandoff, fallbackHandoff, formatHandoff, withUpstreamContext } from "./context.js";
 import { OWNERSHIP, newArtifactStore, rememberArtifacts, artifactLocations, pendingArtifactWrites, removeArtifactNotes, removeCreationRequests } from "./artifacts.js";
@@ -80,6 +80,8 @@ async function settledParentTurn(step, completion, current) {
   return latest;
 }
 
+// The newest Claude Code model catalog for the signed-in account, if any.
+const CLAUDE_CATALOG = `f=$(ls -t "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/cache/model-catalog/*-cc.json 2>/dev/null | head -n 1); if [ -n "$f" ]; then cat -- "$f"; fi`;
 export async function discover(machine) {
   const agents = await knownAgents({ on: machine });
   const result = [];
@@ -116,6 +118,9 @@ export async function discover(machine) {
       if (agent.run[0].split(/[\\/]/).pop().replace(/\.exe$/, "") === "claude") {
         const efforts = claudeEfforts(text);
         if (efforts.length) { cap.executionKind = "claude"; cap.efforts = efforts; }
+        const catalog = await exec("sh", ["-c", CLAUDE_CATALOG], { on: machine, timeout: 12000 });
+        cap.models = catalog.code === 0 ? claudeCatalogModels(parseJson(catalog.stdout)) : [];
+        if (cap.models.length) cap.note = "Models from Claude Code’s cached catalog. Open Claude Code to refresh it.";
       }
       if (!cap.modelFlag) cap.note = "This CLI did not advertise --model. Only Default model can be passed safely.";
     } catch (e) { cap.note = `Could not verify model options: ${message(e)}. Default model is available.`; }

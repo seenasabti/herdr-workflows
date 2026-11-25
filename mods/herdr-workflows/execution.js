@@ -33,8 +33,14 @@ export function executionOptions(agent, model = "") {
     speeds: [{ id: "", name: "Default speed", description: "Use your agent’s configured speed" }],
     efforts: [{ id: "", name: "Default effort", description: "Use your agent’s configured reasoning effort" }]
   };
-  // Claude Code takes `--effort <level>` for any model; it has no speed flag.
-  if (agent?.executionKind === "claude") return { ...defaults, efforts: [...defaults.efforts, ...(agent.efforts ?? []).map(id => ({ id, name: effortName(id), description: `claude --effort ${id}` }))] };
+  // Claude Code takes `--effort <level>`, and speed as the `fastMode` setting.
+  // A catalog model offers its own levels and, if it has fast mode, Standard
+  // and Fast. Default or a custom ID offers the CLI's efforts and no speeds.
+  if (agent?.executionKind === "claude") {
+    const selected = model && (agent.models ?? []).find(m => m.id === model);
+    const efforts = selected ? selected.reasoningLevels ?? [] : (agent.efforts ?? []).map(id => ({ id, name: effortName(id) }));
+    return { speeds: [...defaults.speeds, ...(selected?.speeds ?? [])], efforts: [...defaults.efforts, ...efforts.map(o => ({ ...o, description: `claude --effort ${o.id}` }))] };
+  }
   if (agent?.executionKind !== "codex") return defaults;
   const models = agent.models ?? [];
   const selected = models.find(m => m.id === (model || agent.defaultModel));
@@ -46,6 +52,23 @@ export function executionOptions(agent, model = "") {
     speeds: [...defaults.speeds, { id: "default", name: "Standard", description: "Use standard processing" }, ...speeds.filter(t => t.id !== "default" && (t.id !== "priority" || agent.fastFeature) && (t.id !== "ultrafast" || agent.ultrafastFeature))],
     efforts: [...defaults.efforts, ...efforts]
   };
+}
+
+// Claude Code's cached catalog (`~/.claude/cache/model-catalog/*-cc.json`):
+// main models first, then older ones, each with the efforts it accepts and,
+// when it offers fast mode, Standard and Fast speeds.
+export function claudeCatalogModels(data) {
+  const models = (data?.catalog?.config?.models ?? []).filter(m => typeof m?.id === "string" && m.id);
+  const rank = m => m.section === "main" ? 0 : 1;
+  return [...models].sort((a, b) => rank(a) - rank(b)).map(m => ({
+    id: m.id, name: m.name || m.id, ...(m.description ? { description: m.description } : {}),
+    reasoningLevels: (m.runtime?.effort_levels ?? []).map(id => ({ id, name: effortName(id) })),
+    speeds: (m.fast_mode?.options ?? []).some(o => o?.id === "fast") ? [
+      { id: "default", name: "Standard", description: "Fast mode off for this session" },
+      { id: "priority", name: "Fast", description: "Fast mode on for this session, at a higher cost per token" }
+    ] : [],
+    defaultReasoning: m.runtime?.default_effort
+  }));
 }
 
 // Levels from `claude --help`: "--effort <level> ... (low, medium, high, xhigh, max)".
@@ -81,8 +104,14 @@ export function applyExecutionArgs(argv, tuning, agent, model) {
   if (!options.efforts.some(o => o.id === effort)) throw new Error("This model or agent does not support the selected reasoning effort. Choose Default effort or another model.");
   if (agent?.executionKind === "claude") {
     // The step's effort replaces any `--effort` already in the launch command.
-    const result = argv.filter((arg, i) => arg !== "--effort" && argv[i - 1] !== "--effort" && !arg.startsWith("--effort="));
-    return effort ? [...result, "--effort", effort] : result;
+    let result = effort ? argv.filter((arg, i) => arg !== "--effort" && argv[i - 1] !== "--effort" && !arg.startsWith("--effort=")) : [...argv];
+    if (effort) result.push("--effort", effort);
+    if (speed) {
+      // `--settings` applies to this session only and is never saved.
+      if (result.some(arg => arg === "--settings" || arg.startsWith("--settings="))) throw new Error("This agent’s launch command already passes --settings. Choose Default speed.");
+      result.push("--settings", JSON.stringify({ fastMode: speed === "priority" }));
+    }
+    return result;
   }
   const result = [...argv];
   const set = (key, value) => {

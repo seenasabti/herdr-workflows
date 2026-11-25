@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { catalogModels, configuredModel, executionOptions, applyExecutionArgs, codexSubagentFeature, claudeEfforts } from '../mods/herdr-workflows/execution.js';
+import { catalogModels, configuredModel, executionOptions, applyExecutionArgs, codexSubagentFeature, claudeEfforts, claudeCatalogModels } from '../mods/herdr-workflows/execution.js';
 import { argvFor, validate } from '../mods/herdr-workflows/graph.js';
 
 const models = catalogModels({ models: [
@@ -89,4 +89,41 @@ test('Claude Code steps pass their effort with --effort, replacing a launcher ef
   const s = { id: 'a', name: 'Step', prompt: 'Task', agent: 'claude', model: 'claude-opus-5-5', modelMode: 'custom', speed: 'priority', reasoningEffort: 'xhigh', timeout: 30, upstream: [] };
   const errors = validate({ name: 'Workflow', steps: [s] }, [claude]).join('\n');
   assert.match(errors, /selected speed is unavailable/); assert.doesNotMatch(errors, /reasoning effort is unavailable/);
+});
+
+const claudeCatalog = { version: 2, catalog: { config: { models: [
+  { id: 'claude-opus-4-6', name: 'Opus 4.6', section: 'overflow', runtime: { effort_levels: ['low', 'medium', 'high', 'max'], default_effort: 'high' } },
+  { id: 'claude-opus-5-5', name: 'Opus 5.5', description: 'For complex work and everyday tasks', section: 'main', runtime: { effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'], default_effort: 'medium' }, fast_mode: { type: 'toggle', options: [{ id: 'fast' }, { id: 'off' }] } },
+  { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', section: 'overflow' },
+  { name: 'No id' }
+] } } };
+
+test('Claude Code catalog models list main models first, each with its own effort levels', () => {
+  const models = claudeCatalogModels(claudeCatalog);
+  assert.deepEqual(models.map(m => m.id), ['claude-opus-5-5', 'claude-opus-4-6', 'claude-haiku-4-5-20251001']);
+  assert.equal(models[0].name, 'Opus 5.5'); assert.equal(models[0].description, 'For complex work and everyday tasks'); assert.equal(models[0].defaultReasoning, 'medium');
+  assert.deepEqual(claudeCatalogModels(null), []);
+  const agent = { ...claude, models };
+  assert.deepEqual(executionOptions(agent, 'claude-opus-5-5').efforts.map(o => o.id), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(executionOptions(agent, 'claude-opus-4-6').efforts.map(o => o.id), ['', 'low', 'medium', 'high', 'max']);
+  assert.deepEqual(executionOptions(agent, 'claude-haiku-4-5-20251001').efforts.map(o => o.id), ['']);
+  assert.deepEqual(executionOptions(agent, '').efforts.map(o => o.id), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(executionOptions(agent, 'some-custom-id').efforts.map(o => o.id), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
+  assert.throws(() => argvFor(agent, 'claude-opus-4-6', agent, { reasoningEffort: 'xhigh' }), /reasoning effort/);
+  assert.deepEqual(argvFor(agent, 'claude-opus-5-5', agent, { reasoningEffort: 'xhigh' }), ['claude', '--model', 'claude-opus-5-5', '--effort', 'xhigh']);
+  const s = { id: 'a', name: 'Step', prompt: 'Task', agent: 'claude', model: 'claude-opus-5-5', modelMode: 'catalog', reasoningEffort: 'xhigh', timeout: 30, upstream: [] };
+  assert.deepEqual(validate({ name: 'Workflow', steps: [s] }, [agent]), []);
+});
+
+test('Claude Code offers Standard and Fast only for catalog models with fast mode, passed as a session setting', () => {
+  const agent = { ...claude, models: claudeCatalogModels(claudeCatalog) };
+  assert.deepEqual(executionOptions(agent, 'claude-opus-5-5').speeds.map(o => o.id), ['', 'default', 'priority']);
+  assert.deepEqual(executionOptions(agent, 'claude-opus-4-6').speeds.map(o => o.id), ['']);
+  assert.deepEqual(executionOptions(agent, '').speeds.map(o => o.id), ['']);
+  assert.deepEqual(argvFor(agent, 'claude-opus-5-5', agent, { speed: 'priority', reasoningEffort: 'xhigh' }), ['claude', '--model', 'claude-opus-5-5', '--effort', 'xhigh', '--settings', '{"fastMode":true}']);
+  assert.deepEqual(argvFor(agent, 'claude-opus-5-5', agent, { speed: 'fast' }), ['claude', '--model', 'claude-opus-5-5', '--settings', '{"fastMode":true}']);
+  assert.deepEqual(argvFor(agent, 'claude-opus-5-5', agent, { speed: 'default' }), ['claude', '--model', 'claude-opus-5-5', '--settings', '{"fastMode":false}']);
+  assert.deepEqual(argvFor({ ...agent, run: ['claude', '--effort', 'low'] }, 'claude-opus-5-5', agent, { speed: 'priority' }), ['claude', '--effort', 'low', '--model', 'claude-opus-5-5', '--settings', '{"fastMode":true}']);
+  assert.throws(() => argvFor(agent, 'claude-opus-4-6', agent, { speed: 'priority' }), /selected speed/);
+  assert.throws(() => argvFor({ ...agent, run: ['claude', '--settings', '{}'] }, 'claude-opus-5-5', agent, { speed: 'priority' }), /already passes --settings/);
 });

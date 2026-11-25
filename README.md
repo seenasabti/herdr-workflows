@@ -3,7 +3,7 @@
 Build reusable agent workflows in a native panel beside **Files** and **Changes**.
 
 - Switch between graph and list views; connect, reorder and edit steps.
-- Choose an agent, model, speed and reasoning effort for each step. Codex offers the speeds and efforts in its model catalog. Claude Code offers the effort levels its CLI lists for `--effort` and has no speed option.
+- Choose an agent, model, speed and reasoning effort for each step. Codex offers the speeds and efforts in its model catalog. Claude Code lists the models in its cached model catalog, each with its own effort levels, passed as `--effort`. Models that offer fast mode also get Standard and Fast, passed as a one-session `--settings '{"fastMode": …}'`; on Fable 5.2 Claude Code also needs `/fast` in the session.
 - Run steps in fresh tabs, sharing the selected worktree and optional upstream summaries.
 - Track progress in Activity, answer blocked agents, cancel runs or retry failed steps.
 

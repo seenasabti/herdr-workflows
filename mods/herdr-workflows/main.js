@@ -479,7 +479,7 @@ export default class Workflows extends View {
       .child(executionRow)
       .when(Boolean(this.tuningNote), el => el.child(hint(this.tuningNote)))
       .when(!["codex", "claude"].includes(agent?.executionKind), el => el.child(hint("This agent hasn’t advertised speed or reasoning controls. Default uses its own settings.")))
-      .when(agent?.executionKind === "claude", el => el.child(hint("Claude Code has no speed option, so speed stays at its own setting. Effort is passed as --effort.")))
+      .when(agent?.executionKind === "claude" && execution.speeds.length === 1, el => el.child(hint("Speed choices appear for a listed model that offers fast mode. Default uses Claude Code’s own setting.")))
       .when(agent?.executionKind === "codex" && execution.efforts.length === 1, el => el.child(hint("Choose a listed model to see its verified reasoning options.")))
       .when(Boolean(s.speed && !["default", "standard"].includes(s.speed)), el => el.child(hint("Faster processing can use more of your plan.")))
       .child(v_flex().gap(6)
