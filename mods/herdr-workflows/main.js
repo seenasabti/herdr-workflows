@@ -258,14 +258,14 @@ export default class Workflows extends View {
   }
   deletionNotice(job) {
     if (job.state === "failed") return this.notice(job.error, cx => this.deleteWorkflow(job.id, cx), "Retry delete", true);
-    if (job.state === "complete") return this.notice(`Deleted “${job.name}”, its agents and generated notes.`, () => { this.notices.dismiss(`deleted:${job.id}`); this.lastDeleted = null; }, "Dismiss");
     const t = workflowTheme();
     return h_flex().p(10).gap(8).items_center().rounded(8).border_1().border_color(t.border).bg(t.surface)
       .child(icon("spinner", 14).spin(1000).text_color(t.accent))
       .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted).child(job.detail || `Deleting “${job.name}” and removing its agents…`));
   }
-  deletionVisible(job, cx) {
-    return Boolean(job) && (job.state !== "complete" || this.notices.visible(`deleted:${job.id}`, job.finished ?? job.updated, cx));
+  // A finished deletion shows nothing; only progress and failures are shown.
+  deletionVisible(job) {
+    return Boolean(job) && job.state !== "complete";
   }
   tabExists(s, r) { return Boolean(spaces().find(space => space.id === r.space)?.tabs.some(tab => tab.id === s.tab)); }
   open(s, r) {
@@ -478,7 +478,8 @@ export default class Workflows extends View {
       .when(Boolean(s.modelMode === "custom" || s.model && !agent?.models?.some(m => m.id === s.model)), el => el.child(v_flex().gap(6).child(label("Custom model ID")).child(this.field("model"))))
       .child(executionRow)
       .when(Boolean(this.tuningNote), el => el.child(hint(this.tuningNote)))
-      .when(agent?.executionKind !== "codex", el => el.child(hint("This agent hasn’t advertised speed or reasoning controls. Default uses its own settings.")))
+      .when(!["codex", "claude"].includes(agent?.executionKind), el => el.child(hint("This agent hasn’t advertised speed or reasoning controls. Default uses its own settings.")))
+      .when(agent?.executionKind === "claude", el => el.child(hint("Claude Code has no speed option, so speed stays at its own setting. Effort is passed as --effort.")))
       .when(agent?.executionKind === "codex" && execution.efforts.length === 1, el => el.child(hint("Choose a listed model to see its verified reasoning options.")))
       .when(Boolean(s.speed && !["default", "standard"].includes(s.speed)), el => el.child(hint("Faster processing can use more of your plan.")))
       .child(v_flex().gap(6)

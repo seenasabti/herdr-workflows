@@ -3,7 +3,7 @@ export const files = new Map();
 export const uiActions = [];
 export let handler = async () => { throw new Error('Unexpected exec'); };
 const defaultLayout = () => ({ id: 'panel', hidden: false, children: [{ id: 'panel-body', active: 'herdr-workflows' }] });
-let terminalSnapshot = [], machineSnapshot = [{ name: null, layout: 'ready' }], layoutSnapshot = defaultLayout(), fileReader = null;
+let terminalSnapshot = [], machineSnapshot = [{ name: null, layout: 'ready' }], layoutSnapshot = defaultLayout(), fileReader = null, agentList = [], appHomeFolder = '/app/herdr';
 export function reset(h, { coreChildWait = false } = {}) {
   state.clear(); files.clear(); uiActions.length = 0;
   const latest = new Map();
@@ -24,7 +24,7 @@ export function reset(h, { coreChildWait = false } = {}) {
     }
     return result;
   };
-  terminalSnapshot = []; machineSnapshot = [{ name: null, layout: 'ready' }]; layoutSnapshot = defaultLayout(); fileReader = null; }
+  terminalSnapshot = []; machineSnapshot = [{ name: null, layout: 'ready' }]; layoutSnapshot = defaultLayout(); fileReader = null; agentList = []; appHomeFolder = '/app/herdr'; }
 export function setTerminals(value) { terminalSnapshot = value; }
 export function setMachines(value) { machineSnapshot = value; }
 export const exec = (...args) => handler(...args);
@@ -36,7 +36,8 @@ export const focused = () => ({ space: 'space', cwd: '/worktree' });
 export const panes = () => [];
 export const terminals = () => structuredClone(terminalSnapshot);
 export const machines = () => structuredClone(machineSnapshot);
-export const knownAgents = async () => [];
+export const knownAgents = async () => structuredClone(agentList);
+export const setKnownAgents = value => { agentList = value; };
 export const readTextFile = async (path, options) => fileReader ? fileReader(path, options) : files.get(path) ?? null;
 export const setFileReader = reader => { fileReader = reader; };
 // Simulate a CLI honoring the runtime's output contract. Test bodies supply
@@ -56,7 +57,8 @@ export const writeTextFile = async (path, text, expected) => {
   files.set(path, text); return null;
 };
 export const home = () => '/test';
-export const appHome = () => '/app/herdr';
+export const appHome = () => appHomeFolder;
+export const setAppHome = value => { appHomeFolder = value; };
 export const layout = () => structuredClone(layoutSnapshot);
 export const setLayout = value => { layoutSnapshot = structuredClone(value); };
 export const openOverlay = spec => { const id = 'overlay-' + (uiActions.length + 1); uiActions.push({ kind: 'open', id, spec: structuredClone(spec) }); return id; };

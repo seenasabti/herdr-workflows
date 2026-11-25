@@ -33,6 +33,8 @@ export function executionOptions(agent, model = "") {
     speeds: [{ id: "", name: "Default speed", description: "Use your agent’s configured speed" }],
     efforts: [{ id: "", name: "Default effort", description: "Use your agent’s configured reasoning effort" }]
   };
+  // Claude Code takes `--effort <level>` for any model; it has no speed flag.
+  if (agent?.executionKind === "claude") return { ...defaults, efforts: [...defaults.efforts, ...(agent.efforts ?? []).map(id => ({ id, name: effortName(id), description: `claude --effort ${id}` }))] };
   if (agent?.executionKind !== "codex") return defaults;
   const models = agent.models ?? [];
   const selected = models.find(m => m.id === (model || agent.defaultModel));
@@ -44,6 +46,12 @@ export function executionOptions(agent, model = "") {
     speeds: [...defaults.speeds, { id: "default", name: "Standard", description: "Use standard processing" }, ...speeds.filter(t => t.id !== "default" && (t.id !== "priority" || agent.fastFeature) && (t.id !== "ultrafast" || agent.ultrafastFeature))],
     efforts: [...defaults.efforts, ...efforts]
   };
+}
+
+// Levels from `claude --help`: "--effort <level> ... (low, medium, high, xhigh, max)".
+export function claudeEfforts(help) {
+  const match = (help ?? "").match(/--effort\s+<level>[\s\S]{0,300}?\(([a-z]+(?:\s*,\s*[a-z]+)*)\)/i);
+  return match ? match[1].split(",").map(level => level.trim().toLowerCase()).filter(Boolean) : [];
 }
 
 const subagentFeatures = ["multi_agent_v2", "multi_agent"];
@@ -71,6 +79,11 @@ export function applyExecutionArgs(argv, tuning, agent, model) {
   const options = executionOptions(agent, model);
   if (!options.speeds.some(o => o.id === speed)) throw new Error("This model or agent does not support the selected speed. Choose Default speed or another model.");
   if (!options.efforts.some(o => o.id === effort)) throw new Error("This model or agent does not support the selected reasoning effort. Choose Default effort or another model.");
+  if (agent?.executionKind === "claude") {
+    // The step's effort replaces any `--effort` already in the launch command.
+    const result = argv.filter((arg, i) => arg !== "--effort" && argv[i - 1] !== "--effort" && !arg.startsWith("--effort="));
+    return effort ? [...result, "--effort", effort] : result;
+  }
   const result = [...argv];
   const set = (key, value) => {
     // Replace only the chosen setting; preserve other launcher configuration.

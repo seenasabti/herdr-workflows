@@ -10,10 +10,10 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
   return next(specifier, context);
 } });
-const { reset, state } = await import('./herdr-stub.js');
+const { reset, state, setAppHome } = await import('./herdr-stub.js');
 const { Runner, RUNS, LIBRARY } = await import('../mods/herdr-workflows/runner.js');
 const { saveCheckpoint } = await import('../mods/herdr-workflows/checkpoint.js');
-const { runDirectory, stepDirectory, artifactPath, removeArtifactNotes, artifactLocations, withArtifactWrite, ARTIFACT_WRITES, OWNERSHIP } = await import('../mods/herdr-workflows/artifacts.js');
+const { runDirectory, stepDirectory, artifactPath, removeArtifactNotes, removeCreationRequests, artifactLocations, withArtifactWrite, ARTIFACT_WRITES, OWNERSHIP } = await import('../mods/herdr-workflows/artifacts.js');
 const execute = promisify(execFile), result = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
 const exists = async path => { try { await lstat(path); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
 async function realExec(cmd, args, options) {
@@ -35,8 +35,8 @@ function context() {
 const agents = [{ key: 'codex', installed: true, name: 'Codex', run: ['codex'] }];
 const workflow = { id: 'owned-workflow', name: 'Owned', steps: [{ id: 'a', name: 'A', prompt: 'Task', agent: 'codex', model: '', upstream: [], upstreamContext: 'off', timeout: 30 }] };
 
-test('cleanup removes every generated note type and retry attempt, preserving project files and other workflows', async t => {
-  const { folder, dir, location } = await fixture(t); reset(realExec);
+test('cleanup removes the whole run directory, including files agents wrote, preserving project files and other workflows', async t => {
+  const { folder, run, dir, location } = await fixture(t); reset(realExec);
   const names = ['attempt-1.md', 'attempt-1-agent.md', 'attempt-2.md', 'attempt-2-agent.md', 'attempt-2-handoff.md', 'attempt-2-completed.md'];
   for (const name of names) await writeFile(join(dir, name), 'owned note');
   await writeFile(join(folder, 'project.txt'), 'project work'); await writeFile(join(dir, 'manual.md'), 'user notes');
@@ -44,21 +44,20 @@ test('cleanup removes every generated note type and retry attempt, preserving pr
   const sibling = join(folder, runDirectory('other-run'), 'other-step'); await mkdir(sibling, { recursive: true });
   await writeFile(join(sibling, 'attempt-1.md'), 'other workflow');
   const outside = join(folder, 'outside.md'); await writeFile(outside, 'outside target'); await symlink(outside, join(dir, 'attempt-3.md'));
+  await mkdir(join(dir, 'attempt-1-evidence/deep'), { recursive: true }); await writeFile(join(dir, 'attempt-1-evidence/deep/log.txt'), 'agent evidence');
   const cleanup = await removeArtifactNotes({ ...location, relative: '../../project.txt' });
-  assert.equal(cleanup.removed, 7);
-  for (const name of [...names, 'attempt-3.md']) assert.equal(await exists(join(dir, name)), false);
+  assert.equal(cleanup.removed, 10);
+  assert.equal(await exists(join(folder, runDirectory(run.id))), false);
   assert.equal(await readFile(join(folder, 'project.txt'), 'utf8'), 'project work');
-  assert.equal(await readFile(join(dir, 'manual.md'), 'utf8'), 'user notes');
-  assert.equal(await readFile(join(dir, 'attempt-draft.md'), 'utf8'), 'user draft');
   assert.equal(await readFile(join(sibling, 'attempt-1.md'), 'utf8'), 'other workflow');
   assert.equal(await readFile(outside, 'utf8'), 'outside target');
 });
 
-test('cleanup prunes only empty generated folders and can retain a directory used by another agent', async t => {
+test('cleanup can retain directories used by another agent while removing every file in them', async t => {
   const { folder, run, dir, location } = await fixture(t); reset(realExec);
-  await writeFile(join(dir, 'attempt-1.md'), 'note');
-  await removeArtifactNotes(location, true);
-  assert.equal(await exists(dir), true); assert.equal(await exists(join(dir, 'attempt-1.md')), false);
+  await writeFile(join(dir, 'attempt-1.md'), 'note'); await writeFile(join(dir, 'script.py'), 'agent file');
+  assert.deepEqual(await removeArtifactNotes(location, true), { removed: 2 });
+  assert.equal(await exists(dir), true); assert.equal(await exists(join(dir, 'attempt-1.md')), false); assert.equal(await exists(join(dir, 'script.py')), false);
   await writeFile(join(folder, '.herdr/user-settings.json'), '{}');
   await removeArtifactNotes(location);
   assert.equal(await exists(join(folder, runDirectory(run.id))), false);
@@ -66,7 +65,7 @@ test('cleanup prunes only empty generated folders and can retain a directory use
   assert.deepEqual(await removeArtifactNotes(location), { removed: 0 });
 });
 
-test('cleanup refuses symlinked .herdr, workflow, run and step directories without deleting their targets', async t => {
+test('cleanup refuses symlinked .herdr, workflow and run directories and unlinks a symlinked step, never deleting targets', async t => {
   for (const kind of ['herdr', 'herdr-workflows', 'run', 'step']) {
     const { folder, run, dir, location } = await fixture(t); reset(realExec);
     const external = await mkdtemp(join(tmpdir(), 'workflow-outside-')); t.after(() => rm(external, { recursive: true, force: true }));
@@ -77,7 +76,8 @@ test('cleanup refuses symlinked .herdr, workflow, run and step directories witho
     if (kind === 'step') replaced = dir;
     await rm(replaced, { recursive: true }); await symlink(external, replaced);
     const note = join(external, 'attempt-1.md'); await writeFile(note, 'must survive');
-    await assert.rejects(removeArtifactNotes(location), /symlink/);
+    if (kind === 'step') { await removeArtifactNotes(location); assert.equal(await exists(replaced), false); }
+    else await assert.rejects(removeArtifactNotes(location), /symlink/);
     assert.equal(await readFile(note, 'utf8'), 'must survive');
   }
 });
@@ -89,7 +89,7 @@ test('artifact locations derive the owned directory instead of trusting saved re
   assert.equal(artifactLocations([], [{ id: 'run', machine: null }]).length, 0);
 });
 
-test('cleanup removes owned durable result envelopes and partial writes without following symlinks', async t => {
+test('cleanup removes result envelopes, partial writes and other files without following symlinks', async t => {
   const { folder, run, dir } = await fixture(t);
   const names = ['attempt-1-result.md', 'attempt-2-result.md.tmp', 'attempt-3-timeout-result.md', 'attempt-4-timeout-result.md.tmp'];
   for (const name of names) await writeFile(join(dir, name), 'owned result');
@@ -100,11 +100,9 @@ test('cleanup removes owned durable result envelopes and partial writes without 
   await symlink(outside, join(dir, 'attempt-5-result.md'));
   reset(realExec);
   const result = await removeArtifactNotes({ run: run.id, folder, kind: 'worktree', machine: null });
-  assert.equal(result.removed, 5);
-  for (const name of names) assert.equal(await exists(join(dir, name)), false);
-  for (const name of drafts) assert.equal(await readFile(join(dir, name), 'utf8'), 'user draft');
+  assert.equal(result.removed, 10);
+  assert.equal(await exists(join(folder, runDirectory(run.id))), false);
   assert.equal(await readFile(outside, 'utf8'), 'preserve');
-  assert.equal(await readFile(join(dir, 'attempt-manual-result.md'), 'utf8'), 'user note');
 });
 
 test('remote app-data results are written and cleaned on their owning host', async () => {
@@ -136,7 +134,8 @@ test('deletion removes notes for pruned runs and retries cleanup failures withou
   assert.equal(r.deletion(workflow.id).state, 'failed'); assert.match(r.deletion(workflow.id).error, /permission denied/);
   assert.equal(state.get(LIBRARY).length, 1); assert.equal(state.get(OWNERSHIP)[workflow.id].length, 1);
   fail = false; r.deleteWorkflow(workflow.id, ctx.cx); await ctx.flush();
-  assert.equal(r.deletion(workflow.id).state, 'complete'); assert.equal(r.deletion(workflow.id).notesRemoved, 4);
+  assert.deepEqual(Object.keys(r.deletion(workflow.id)).sort(), ['detail', 'finished', 'id', 'name', 'state', 'updated']);
+  assert.equal(r.deletion(workflow.id).state, 'complete');
   assert.deepEqual(state.get(LIBRARY), []); assert.equal(state.get(OWNERSHIP)[workflow.id], undefined);
   assert.equal(cleanups.at(-1).args[3], '/app/herdr'); assert.equal(cleanups.at(-1).args[4], runDirectory(run.id, 'appdata', 'herdr-workflows'));
 });
@@ -206,4 +205,62 @@ test('app-data writers stay local for remote workflows and reject paths outside 
   assert.match(writes[0][2], /\/app\/herdr\/data\/herdr-workflows\//); assert.doesNotMatch(writes[0][2], /'--on'/);
   await assert.rejects(saveCheckpoint(run, { relative: runDirectory(run.id, 'appdata') + '/../project.md', text: 'unsafe' }), /outside this run/);
   assert.equal(writes.length, 1);
+});
+
+test('deletion removes the creation request, receipt and replies only when the receipt names the workflow', async t => {
+  const app = await mkdtemp(join(tmpdir(), 'workflow-app-')); t.after(() => rm(app, { recursive: true, force: true }));
+  reset(realExec); setAppHome(app);
+  const requests = join(app, 'data/herdr-workflows/requests'); await mkdir(requests, { recursive: true });
+  const receipt = id => JSON.stringify({ requestId: id, status: 'created', workflowId: 'wf-' + id }, null, 2);
+  for (const id of ['owned1', 'other2']) {
+    await writeFile(join(requests, `${id}.json`), '{}'); await writeFile(join(requests, `${id}.result.json`), receipt(id));
+    await writeFile(join(requests, `${id}.d1.reply.json`), '{}'); await writeFile(join(requests, `${id}.d2.reply.json`), '{}');
+  }
+  await writeFile(join(requests, 'mismatch3.json'), '{}');
+  await writeFile(join(requests, 'mismatch3.result.json'), JSON.stringify({ workflowId: 'wf-someone-else' }, null, 2));
+  assert.deepEqual(await removeCreationRequests('wf-owned1'), { removed: 4 });
+  for (const name of ['owned1.json', 'owned1.result.json', 'owned1.d1.reply.json', 'owned1.d2.reply.json']) assert.equal(await exists(join(requests, name)), false);
+  assert.deepEqual(await removeCreationRequests('wf-mismatch3'), { removed: 0 });
+  assert.equal(await exists(join(requests, 'mismatch3.json')), true);
+  assert.deepEqual(await removeCreationRequests('owned-workflow'), { removed: 0 });
+  assert.deepEqual(await removeCreationRequests('wf-../other2'), { removed: 0 });
+  assert.equal(await exists(join(requests, 'other2.json')), true);
+});
+
+test('deleting a created workflow also cleans its creation request', async () => {
+  const calls = [];
+  reset(async (cmd, args) => {
+    if (cmd === 'hc' && args[0] === 'ls') return result({ terminals: [] });
+    if (cmd === 'sh') { calls.push(args); return result({ removed: 1 }); }
+    assert.fail('Unexpected command');
+  });
+  const created = { ...workflow, id: 'wf-abc123' };
+  state.set(LIBRARY, [created]);
+  const r = new Runner(), ctx = context(); r.start(created, agents);
+  r.deleteWorkflow(created.id, ctx.cx); await ctx.flush();
+  assert.equal(r.deletion(created.id).state, 'complete');
+  const request = calls.find(args => args[2] === 'herdr-workflows-request-cleanup');
+  assert.deepEqual(request.slice(3), ['/app/herdr/data/herdr-workflows/requests', 'abc123', 'wf-abc123']);
+});
+
+test('deletion treats a terminal Core no longer has as already removed', async () => {
+  const calls = [];
+  reset(async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === 'sh') return result({ removed: 0 });
+    if (args[0] === 'ls') return result({ terminals: [{ address: 't72' }] });
+    if (args[0] === 'get') return { code: 3, stdout: JSON.stringify({ error: { kind: 'not_found', message: 'no terminal "t72"', hint: 'see `hc ls --all`' } }), stderr: '' };
+    assert.fail('Unexpected command');
+  });
+  state.set(LIBRARY, [workflow]);
+  const r = new Runner(), ctx = context(); r.deleteWorkflow(workflow.id, ctx.cx); await ctx.flush();
+  assert.equal(r.deletion(workflow.id).state, 'complete');
+  assert.ok(!calls.some(c => c[0] === 'hc' && ['kill', 'rm'].includes(c[1])));
+});
+
+test('older finished deletion records are trimmed to their tombstone on the next tick', () => {
+  reset(async () => result({ terminals: [] }));
+  state.set('herdr-workflows.deletions.v1', { old: { id: 'old', name: 'Old', state: 'complete', targets: { t1: {} }, artifactRoots: [{}], runIds: ['r'], machines: [null], finished: 5 } });
+  const r = new Runner(), ctx = context(); r.tick(ctx.cx);
+  assert.deepEqual(r.deletion('old'), { id: 'old', name: 'Old', state: 'complete', detail: 'Workflow, runs, agents and all their data deleted', finished: 5, updated: r.deletion('old').updated });
 });

@@ -3,7 +3,7 @@
 Build reusable agent workflows in a native panel beside **Files** and **Changes**.
 
 - Switch between graph and list views; connect, reorder and edit steps.
-- Choose an agent, model, speed and reasoning effort for each step.
+- Choose an agent, model, speed and reasoning effort for each step. Codex offers the speeds and efforts in its model catalog. Claude Code offers the effort levels its CLI lists for `--effort` and has no speed option.
 - Run steps in fresh tabs, sharing the selected worktree and optional upstream summaries.
 - Track progress in Activity, answer blocked agents, cancel runs or retry failed steps.
 
@@ -68,7 +68,7 @@ During startup, the runner rechecks readiness in the same terminal when Core con
 
 Cancel and Retry verify that the previous agent and its child agents have stopped. A failed shutdown keeps the run halted and available to retry.
 
-Reports live in Herdr’s application data, outside your project. Deleting a workflow also removes its agents, Activity entries and generated notes.
+Reports live in Herdr’s application data, outside your project. Deleting a workflow also removes its agents, Activity entries, each run's whole notes folder (including files agents wrote there) and its creation request and receipt. Only a record of the deleted ID and name remains, so an editor still showing the workflow cannot save it again. A finished deletion shows no notice; progress and failures still appear.
 
 ## Create workflows with an agent
 
@@ -80,7 +80,7 @@ For **“Use $herdr-workflows to create a workflow for analyzing user friendly-n
 
 Other agents can use the same [JSON input contract](skills/herdr-workflows/references/workflow-input.md). A unique request file and `herdr-workflows.create:<request-id>:<delivery-id>` command produce a correlated receipt. This avoids a shared import-file race and makes retries safe. Acceptance receipts prevent retries from overwriting edits or recreating deleted workflows. Input is bounded and validated by the mod; unknown execution fields and automatic-run options are rejected.
 
-Request and receipt files contain the submitted definition and stay under `data/herdr-workflows/requests/` in the Herdr app home. They are separate from run notes and are retained as local creation history. Keep pending files until their outcome is known; deleting them removes that creation history and retry acknowledgement. The helper's `--dry-run` checks the envelope without contacting Herdr; full step and graph validation happens in the mod.
+Request and receipt files contain the submitted definition and stay under `data/herdr-workflows/requests/` in the Herdr app home. They are separate from run notes and stay as local creation history until the workflow is deleted, which removes them. Keep pending files until their outcome is known. The helper's `--dry-run` checks the envelope without contacting Herdr; full step and graph validation happens in the mod.
 
 ## Development
 

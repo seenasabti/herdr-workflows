@@ -1,9 +1,9 @@
 import { exec, spaces, focused, panes, shared, setShared, terminals, machines, checking, knownAgents, readTextFile, home } from "herdr";
 import { copy, uid, occupiesSlot, readySteps, MAX_PARALLEL_STEPS, validate, argvFor, completed, activeStates, hasUnfinishedRun } from "./graph.js";
-import { catalogModels, configuredModel, codexSubagentFeature } from "./execution.js";
+import { catalogModels, configuredModel, codexSubagentFeature, claudeEfforts } from "./execution.js";
 import { CHECKPOINT_GRACE, newCheckpoint, captureProgress, saveCheckpoint, handoffPrompt, readHandoff, retryPrompt } from "./checkpoint.js";
 import { contextMode, needsHandoff, needsFileTracking, snapshotWorktree, handoffInstruction, collectStepHandoff, fallbackHandoff, formatHandoff, withUpstreamContext } from "./context.js";
-import { OWNERSHIP, newArtifactStore, rememberArtifacts, artifactLocations, pendingArtifactWrites, removeArtifactNotes } from "./artifacts.js";
+import { OWNERSHIP, newArtifactStore, rememberArtifacts, artifactLocations, pendingArtifactWrites, removeArtifactNotes, removeCreationRequests } from "./artifacts.js";
 import { labelKeys, workflowLabel } from "./identity.js";
 import { withTaskContext } from "./task-context.js";
 import { FILE_RESULT_PROTOCOL, usesResultFiles, resolveResultStore, prepareResultFile } from "./result-file.js";
@@ -12,7 +12,7 @@ export const RUNS = "herdr-workflows.runs.v1";
 export const CAPS = "herdr-workflows.agents.v1";
 export const LIBRARY = "herdr-workflows.library.v1", DRAFT = "herdr-workflows.draft.v1", DELETIONS = "herdr-workflows.deletions.v1";
 const message = e => String(e?.message ?? e);
-const absent = e => /not_found|not found|no such terminal/i.test(message(e));
+const absent = e => e?.kind === "not_found" || /not_found|not found|no such terminal|no terminal/i.test(message(e));
 const parseJson = text => { try { return JSON.parse(text); } catch { return null; } };
 const rejectedWithoutTyping = error => error?.kind === "status_mismatch" && typeof error.hint === "string" && /^nothing was typed[.!]?$/i.test(error.hint.trim());
 function startupOutputUnsettled(error, terminal) {
@@ -113,6 +113,10 @@ export async function discover(machine) {
           } catch { cap.note = "CLI catalog is not machine-readable. Use Default model or a custom ID."; }
         }
       }
+      if (agent.run[0].split(/[\\/]/).pop().replace(/\.exe$/, "") === "claude") {
+        const efforts = claudeEfforts(text);
+        if (efforts.length) { cap.executionKind = "claude"; cap.efforts = efforts; }
+      }
       if (!cap.modelFlag) cap.note = "This CLI did not advertise --model. Only Default model can be passed safely.";
     } catch (e) { cap.note = `Could not verify model options: ${message(e)}. Default model is available.`; }
     result.push(cap);
@@ -138,6 +142,13 @@ export class Runner {
   constructor() { this.owner = uid(); this.busy = new Set(); this.cancelBusy = new Set(); this.deleteBusy = new Set(); this.checkpointBusy = new Set(); this.timeoutBusy = new Set(); this.handoffBusy = new Set(); }
   isBusy(id, sid) { return this.busy.has(stepKey(id, sid)); }
   deletion(id) { return (shared(DELETIONS) ?? {})[id]; }
+  // A finished deletion keeps only what blocks the id from being saved or
+  // created again and names it in the confirmation notice.
+  completeDeletion(id) {
+    const jobs = shared(DELETIONS) ?? {}, job = jobs[id] ?? {};
+    jobs[id] = { id, name: job.name || "Workflow", state: "complete", detail: "Workflow, runs, agents and all their data deleted", finished: job.finished ?? Date.now(), updated: Date.now() };
+    setShared(DELETIONS, jobs);
+  }
   updateDeletion(id, patch) {
     const jobs = shared(DELETIONS) ?? {};
     if (jobs[id]?.state === "complete" && patch.state !== "complete") return jobs[id];
@@ -182,6 +193,7 @@ export class Runner {
   tick(cx) {
     if (checking()) return;
     for (const job of Object.values(shared(DELETIONS) ?? {})) {
+      if (job.state === "complete" && (job.targets || job.artifactRoots || job.runIds || job.machines)) this.completeDeletion(job.id);
       if (!["queued", "running"].includes(job.state)) continue;
       if (job.owner !== this.owner && Date.now() - (job.lease ?? 0) < 12000) continue;
       this.updateDeletion(job.id, { owner: this.owner, lease: Date.now() });
@@ -715,11 +727,12 @@ export class Runner {
           const result = await removeArtifactNotes(location, preserveDirectories);
           location.cleaned = true; location.removed = result.removed ?? 0; this.updateDeletion(id, { artifactRoots });
         }
+        await removeCreationRequests(id);
         setShared(LIBRARY, (shared(LIBRARY) ?? []).filter(w => w.id !== id));
         if (shared(DRAFT)?.id === id) setShared(DRAFT, null);
         setShared(RUNS, this.all().filter(r => r.workflow !== id));
         const owners = shared(OWNERSHIP) ?? {}; delete owners[id]; setShared(OWNERSHIP, owners);
-        this.updateDeletion(id, { state: "complete", targets, artifactRoots, notesRemoved: artifactRoots.reduce((sum, root) => sum + (root.removed ?? 0), 0), detail: "Workflow, agents and generated notes deleted", finished: Date.now() });
+        this.completeDeletion(id);
       } catch (e) {
         this.updateDeletion(id, { state: "failed", error: `Could not finish deleting this workflow: ${message(e)}. Reconnect the machine or resolve the issue, then Retry delete.` });
       } finally { this.deleteBusy.delete(id); cx.notify(); }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { catalogModels, configuredModel, executionOptions, applyExecutionArgs, codexSubagentFeature } from '../mods/herdr-workflows/execution.js';
+import { catalogModels, configuredModel, executionOptions, applyExecutionArgs, codexSubagentFeature, claudeEfforts } from '../mods/herdr-workflows/execution.js';
 import { argvFor, validate } from '../mods/herdr-workflows/graph.js';
 
 const models = catalogModels({ models: [
@@ -67,4 +67,26 @@ test('Codex enables an advertised subagent feature per launch, independently of 
     assert.deepEqual(argvFor({ ...agent, run }, '', cap), run);
   }
   assert.deepEqual(argvFor({ key: 'other', run: ['other'] }, '', { subagentFeature: 'multi_agent_v2' }), ['other']);
+});
+
+const claudeHelp = `  --disallowedTools <tools...>          Comma or space-separated list\n  --effort <level>                      Effort level for the current session\n                                        (low, medium, high, xhigh, max)\n  --model <model>                       Model for the current session.`;
+const claude = { key: 'claude', name: 'Claude Code', installed: true, run: ['claude'], modelFlag: '--model', executionKind: 'claude', efforts: claudeEfforts(claudeHelp), models: [] };
+
+test('Claude Code effort levels come from its --effort help text', () => {
+  assert.deepEqual(claudeEfforts(claudeHelp), ['low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(claudeEfforts('  --model <model>  Model for the current session'), []);
+  assert.deepEqual(executionOptions(claude, 'claude-opus-5-5').efforts.map(o => o.id), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(executionOptions(claude).speeds.map(o => o.id), ['']);
+});
+
+test('Claude Code steps pass their effort with --effort, replacing a launcher effort', () => {
+  assert.deepEqual(argvFor(claude, 'claude-opus-5-5', claude, { reasoningEffort: 'xhigh' }), ['claude', '--model', 'claude-opus-5-5', '--effort', 'xhigh']);
+  assert.deepEqual(argvFor({ ...claude, run: ['claude', '--effort', 'low', '--verbose'] }, '', claude, { reasoningEffort: 'high' }), ['claude', '--verbose', '--effort', 'high']);
+  assert.deepEqual(argvFor({ ...claude, run: ['claude', '--effort=low'] }, '', claude, { reasoningEffort: 'max' }), ['claude', '--effort', 'max']);
+  assert.deepEqual(argvFor({ ...claude, run: ['claude', '--effort', 'low'] }, '', claude, {}), ['claude', '--effort', 'low']);
+  assert.throws(() => argvFor(claude, '', claude, { reasoningEffort: 'ultra' }), /reasoning effort/);
+  assert.throws(() => argvFor(claude, '', claude, { speed: 'priority' }), /selected speed/);
+  const s = { id: 'a', name: 'Step', prompt: 'Task', agent: 'claude', model: 'claude-opus-5-5', modelMode: 'custom', speed: 'priority', reasoningEffort: 'xhigh', timeout: 30, upstream: [] };
+  const errors = validate({ name: 'Workflow', steps: [s] }, [claude]).join('\n');
+  assert.match(errors, /selected speed is unavailable/); assert.doesNotMatch(errors, /reasoning effort is unavailable/);
 });

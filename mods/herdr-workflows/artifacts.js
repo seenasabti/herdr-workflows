@@ -71,8 +71,8 @@ export function pendingArtifactWrites(workflow) {
   return active;
 }
 
-// Operate inside the verified run directory and delete only filenames created
-// by Workflows. No cached report path, recursive rm, or symlink traversal.
+// Removes the verified run directory and everything in it, including files
+// agents wrote there. No cached report path; symlinks are removed, never followed.
 export const REMOVE_NOTES = `set -eu
 worktree=$1
 relative=$2
@@ -110,33 +110,14 @@ done
 cd -- "$relative"
 expected="\${base%/}/$relative"
 if [ "$(pwd -P)" != "$expected" ]; then echo 'Workflow notes path changed during cleanup' >&2; exit 2; fi
-removed=0
-for entry in ./*; do
-  if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi
-  name=\${entry#./}
-  case "$name" in *[!a-zA-Z0-9_-]*) continue;; esac
-  case "$name" in *-*) ;; *) continue;; esac
-  if [ -L "$entry" ]; then echo 'Workflow step notes directory is a symlink; resolve it before Retry delete' >&2; exit 2; fi
-  if [ ! -d "$entry" ]; then continue; fi
-  cd -- "$entry"
-  if [ "$(pwd -P)" != "$expected/$name" ]; then echo 'Workflow step notes path changed during cleanup' >&2; exit 2; fi
-  for note in ./attempt-*.md ./attempt-*-result.md.tmp; do
-    if [ ! -e "$note" ] && [ ! -L "$note" ]; then continue; fi
-    number=\${note#./attempt-}
-    case "$number" in *.md.tmp) number=\${number%.md.tmp};; *.md) number=\${number%.md};; esac
-    case "$number" in *-timeout-result) number=\${number%-timeout-result};; *-result) number=\${number%-result};; *-agent) number=\${number%-agent};; *-handoff) number=\${number%-handoff};; *-completed) number=\${number%-completed};; esac
-    case "$number" in ''|0*|*[!0-9]*) continue;; esac
-    if [ -d "$note" ] && [ ! -L "$note" ]; then echo 'A generated notes filename is a directory; inspect it before Retry delete' >&2; exit 2; fi
-    rm -f -- "$note"
-    removed=$((removed + 1))
-  done
-  cd -- ..
-  if [ "$preserve_dirs" != 1 ]; then rmdir -- "$name" 2>/dev/null || true; fi
-done
+removed=$(find . -mindepth 1 ! -type d | wc -l | tr -d ' ')
+# A terminal outside the workflow is working in here: remove every file and
+# link but keep the directories it may be standing in.
+if [ "$preserve_dirs" = 1 ]; then find . -mindepth 1 ! -type d -exec rm -f -- {} +; fi
 cd -- ..
 if [ "$(pwd -P)" != "\${base%/}/$prefix" ]; then echo 'Workflow notes parent changed during cleanup' >&2; exit 2; fi
 if [ "$preserve_dirs" != 1 ]; then
-  rmdir -- "$run_name" 2>/dev/null || true
+  rm -rf -- "$run_name"
   cd -- "$base"
   rmdir -- "$prefix" 2>/dev/null || true
   if [ "$kind" = worktree ]; then rmdir -- .herdr 2>/dev/null || true; fi
@@ -149,5 +130,29 @@ export async function removeArtifactNotes(location, preserveDirectories = false)
   if (!["appdata", "worktree"].includes(kind)) throw new Error("Unknown workflow notes storage kind.");
   const result = await exec("sh", ["-c", REMOVE_NOTES, "herdr-workflows-note-cleanup", location.folder, runDirectory(location.run, kind, location.namespace), preserveDirectories ? "1" : "0", kind], { on: location.machine ?? null, timeout: 10000 });
   if (result.code !== 0) throw new Error(result.stderr || `Could not remove workflow notes in ${location.folder}.`);
+  return JSON.parse(result.stdout.trim());
+}
+
+// A created workflow's id is "wf-" + its request id. Its request, receipt and
+// replies go only when the receipt names this workflow.
+const REMOVE_REQUESTS = `set -eu
+dir=$1
+rid=$2
+wf=$3
+case "$rid" in ''|*[!a-z0-9_-]*) echo 'Invalid workflow request id' >&2; exit 2;; esac
+if [ ! -d "$dir" ] || [ -L "$dir" ]; then echo '{"removed":0}'; exit 0; fi
+cd -- "$dir"
+if [ ! -f "$rid.result.json" ] || ! grep -Fq "\\"workflowId\\": \\"$wf\\"" "$rid.result.json"; then echo '{"removed":0}'; exit 0; fi
+removed=0
+for f in "$rid".*.reply.json "$rid.json" "$rid.result.json"; do
+  if [ -f "$f" ] && [ ! -L "$f" ]; then rm -f -- "$f"; removed=$((removed + 1)); fi
+done
+printf '{"removed":%s}\\n' "$removed"
+`;
+export async function removeCreationRequests(workflowId) {
+  const requestId = typeof workflowId === "string" && workflowId.startsWith("wf-") ? workflowId.slice(3) : "";
+  if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(requestId)) return { removed: 0 };
+  const result = await exec("sh", ["-c", REMOVE_REQUESTS, "herdr-workflows-request-cleanup", `${appHome().replace(/[\\/]$/, "")}/data/herdr-workflows/requests`, requestId, workflowId], { timeout: 10000 });
+  if (result.code !== 0) throw new Error(result.stderr || "Could not remove the workflow's creation request.");
   return JSON.parse(result.stdout.trim());
 }
