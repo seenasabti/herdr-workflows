@@ -4,7 +4,7 @@ import { handoffTag, inlineHandoffInstruction, extractHandoff } from "./handoff.
 import { usesResultFiles, resultFileLocation, resultFileInstruction, readResultFile } from "./result-file.js";
 export { stepDirectory } from "./artifacts.js";
 
-export const CHECKPOINT_GRACE = 30000;
+export const CHECKPOINT_GRACE = 120_000;
 const quote = value => "'" + String(value).replace(/'/g, "'\\''") + "'";
 const clipped = (value, size = 14000) => String(value ?? "").slice(-size);
 export function newCheckpoint(run, step) {
@@ -44,10 +44,11 @@ export async function saveCheckpoint(run, checkpoint, destination = storeFor(run
     return { ...checkpoint, fileSaved: true };
   });
 }
-export const handoffPrompt = checkpoint => [
+export const handoffPrompt = (checkpoint, secondsRemaining = CHECKPOINT_GRACE / 1000) => [
   "The workflow's step time limit has been reached. Stop implementation now; do not resume the original task or start any agents.",
-  checkpoint.resultFile ? "You have a short shutdown grace period. Save a concise handoff in the result file immediately."
-    : checkpoint.handoffTag ? "You have a short shutdown grace period. Return a concise handoff immediately." : `You have a short shutdown grace period. Write a concise Markdown handoff to ${JSON.stringify(checkpoint.notesPath)}.`,
+  `You have up to ${secondsRemaining} seconds to save your handoff before shutdown.`,
+  checkpoint.resultFile ? "Save a concise handoff in the result file."
+    : checkpoint.handoffTag ? "Return a concise handoff." : `Write a concise Markdown handoff to ${JSON.stringify(checkpoint.notesPath)}.`,
   "Stop any delegated work and include its verified findings or outstanding assignments in your handoff.",
   "Use your current conversation context to record: work completed, files changed, checks run and their results, work left unfinished, important decisions, and concrete next actions for a retry.",
   checkpoint.resultFile ? resultFileInstruction(checkpoint.resultFile, "shutdown handoff, including unfinished work,") : checkpoint.handoffTag ? inlineHandoffInstruction(checkpoint.handoffTag) : "If you cannot write the file, put the handoff in your final reply.",

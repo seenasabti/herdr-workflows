@@ -1,12 +1,13 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, v_resizable, resizable_panel, Button, Popover, ScrollHandle, Input, InputState, Textarea, TextareaState } from "gpui-base";
 import { shared, setShared, spaces, run, checking, nextCommand, readTextFile, appHome, focused, props } from "herdr";
-import { copy, uid, step, workflow, validate, ordered, isChain, reorderSteps, restoreRemovedStep, activeStates, hasUnfinishedRun } from "./graph.js";
+import { MAX_STEP_TIMEOUT_MINUTES, copy, uid, step, workflow, validate, ordered, isChain, reorderSteps, restoreRemovedStep, activeStates, hasUnfinishedRun, canPauseRun } from "./graph.js";
 import { executionOptions, normalizeSpeed, tuningSummary } from "./execution.js";
 import { Runner, RUNS, CAPS, LIBRARY, DRAFT, discover } from "./runner.js";
 import { workflowTheme, titles, icon, tint, colorFor, statusIcon, badge, button, label, hint, section, runStatus, promptPreviews } from "./ui.js";
-import { nodeView, zoomGraph } from "./node-view.js";
-import { CONTEXT_OPTIONS, contextMode } from "./context.js";
+import { nodeView, zoomGraph, fitGraph } from "./node-view.js";
+import { CONTEXT_OPTIONS, contextMode, contextParents } from "./context.js";
+import { REQUEST_LIMIT, dependencyMode, dependencyRequest, setDependencyRequest, setUpstream } from "./dependencies.js";
 import { AutoDismissNotices } from "./notices.js";
 import { GraphHost, GraphState, MAXIMIZED } from "./hosting.js";
 import { normalizeWorkflowImport } from "./import.js";
@@ -14,10 +15,16 @@ import { migrateLegacyState } from "./migration.js";
 import { consumeCreationRequest } from "./creation.js";
 
 const PRESENTATION = "herdr-workflows.presentation.v1";
+const GRAPH_LINKS = "herdr-workflows.graph-links.v1";
+const LINK_MODES = [
+  { id: "all", label: "All", hint: "Show every dependency in the step list. An arrow points from a prerequisite to the step that waits for it." },
+  { id: "selected", label: "Selected step", hint: "Show every saved link into or out of the selected step." },
+  { id: "order", label: "Order only", hint: "Show execution order. Omit an arrow when another path already connects those steps." }
+];
 const SECTION_HEIGHT = "herdr-workflows.section-height.v1";
 const LIBRARY_ROW_HEIGHT = 48, LIBRARY_ROW_GAP = 3, LIBRARY_LIST_HEIGHT = 240;
 const ACTIVITY_TEXT_HEIGHT = 230;
-const GRAPH_COMMANDS = ["graph-view", "list-view", "graph-fit", "graph-zoom-in", "graph-zoom-out", "maximize-graph", "restore-graph", "add-step", "independent-step", "move-up", "move-down", "undo"];
+const GRAPH_COMMANDS = ["graph-view", "list-view", "graph-fit", "graph-zoom-in", "graph-zoom-out", "graph-links-overview", ...LINK_MODES.map(m => "graph-links-" + m.id), "maximize-graph", "restore-graph", "add-step", "independent-step", "move-up", "move-down", "undo"];
 
 export default class Workflows extends View {
   init(_props, cx) {
@@ -73,7 +80,9 @@ export default class Workflows extends View {
           else if (command === "editor") { this.mode = "edit"; this.menu = null; this.library = false; }
           else if (command === "graph-view") this.setPresentation("graph");
           else if (command === "list-view") this.setPresentation("list");
-          else if (command === "graph-fit") { this.camera = null; this.panning = null; }
+          else if (command === "graph-fit") fitGraph(this);
+          else if (command === "graph-links-overview") this.setGraphLinks("order");
+          else if (LINK_MODES.some(m => command === "graph-links-" + m.id)) this.setGraphLinks(command.slice("graph-links-".length));
           else if (command === "graph-zoom-in") zoomGraph(this, 1.25);
           else if (command === "graph-zoom-out") zoomGraph(this, 0.8);
           else if (command === "library") { this.library = !this.library; this.menu = null; }
@@ -141,7 +150,9 @@ export default class Workflows extends View {
             if (w) this.load(w);
           } else if (command.startsWith("retry:")) {
             const [id, sid] = command.slice(6).split("/"); this.runner.retry(id, sid, cx);
-          } else if (command.startsWith("cancel:")) this.runner.cancel(command.slice(7), cx);
+          } else if (command.startsWith("pause:")) this.runner.setPaused(command.slice(6), true, cx);
+          else if (command.startsWith("resume:")) this.runner.setPaused(command.slice(7), false, cx);
+          else if (command.startsWith("cancel:")) this.runner.cancel(command.slice(7), cx);
         } catch (e) { this.error = String(e.message ?? e); }
         cx.notify();
       }
@@ -154,6 +165,7 @@ export default class Workflows extends View {
   close() { if (this.host.floating) { this.graphState.publishCamera(this); this.host.release(); } }
   populate() {
     this.loading = true;
+    this.editingRequest = null;
     const s = this.w.steps.find(s => s.id === this.selected);
     this.inputs.workflow.set_value(this.w.name);
     for (const key of ["name", "prompt", "model", "timeout"]) this.inputs[key].set_value(String(s?.[key] ?? ""));
@@ -234,9 +246,9 @@ export default class Workflows extends View {
   removeStep() {
     const index = this.w.steps.findIndex(s => s.id === this.selected);
     if (index < 0) return;
-    this.removed = { step: copy(this.w.steps[index]), index, links: this.w.steps.map(s => ({ id: s.id, upstream: [...s.upstream] })) };
+    this.removed = { step: copy(this.w.steps[index]), index, links: this.w.steps.map(s => ({ id: s.id, upstream: [...s.upstream], upstreamRequests: { ...s.upstreamRequests } })) };
     this.w.steps.splice(index, 1);
-    this.w.steps.forEach(s => { s.upstream = s.upstream.filter(id => id !== this.selected); });
+    this.w.steps.forEach(s => setUpstream(s, s.upstream.filter(id => id !== this.selected)));
     this.select(this.w.steps[Math.min(index, this.w.steps.length - 1)]?.id); this.draft();
   }
   undoRemove() {
@@ -286,6 +298,41 @@ export default class Workflows extends View {
     if (s.speed && !options.speeds.some(o => o.id === normalizeSpeed(s.speed))) { s.speed = ""; reset = true; }
     if (s.reasoningEffort && !options.efforts.some(o => o.id === s.reasoningEffort)) { s.reasoningEffort = ""; reset = true; }
     this.tuningNote = reset ? "Unsupported performance settings returned to Default for this model." : null;
+  }
+  dependencyControls(step, parent) {
+    const t = workflowTheme(), request = dependencyRequest(step, parent.id);
+    const controls = v_flex().gap(5).pl(12);
+    const options = [["Default", undefined], ["Request evidence", ""], ["Wait only", null]];
+    controls.child(h_flex().gap(3).flex_wrap().children(options.map(([name, value], index) => {
+      const selected = value === "" ? typeof request === "string" : request === value;
+      return button(`dependency-${parent.id}-${index}`, name, () => {
+        if (!selected) { setDependencyRequest(step, parent.id, value); this.draft(); }
+        this.editingRequest = null;
+        if (value === "") this.editRequest(step, parent.id);
+      }, { kind: selected ? "secondary" : "ghost", small: true }).selected(selected).accessibility_label(`${name} from ${parent.name}`);
+    })));
+    if (typeof request !== "string") return controls;
+    if (this.editingRequest?.step === step && this.editingRequest.parentId === parent.id) {
+      controls.child(Textarea.new(this.requestInput).w_full().min_w(0).h(64).px(8).rounded(6).border_1()
+        .border_color(t.input).bg(t.background).text_color(t.foreground).text_size(12).accessibility_label(`Evidence requested from ${parent.name}`));
+    } else if (request) controls.child(hint(request));
+    return controls.when(!request.trim() || request.length > REQUEST_LIMIT, el => el.child(hint(`Enter a request of 1–${REQUEST_LIMIT} characters.`)));
+  }
+  editRequest(step, parentId) {
+    // Native input state needs a live event handler. Reuse one editor when
+    // moving between connections, including after loading another workflow.
+    if (!this.requestInput) {
+      const input = TextareaState.new({ rows: 2, placeholder: "What evidence do you need from this step?" });
+      input.on("change", (_event, cx) => {
+        const edge = this.editingRequest;
+        if (!edge || edge.step !== this.w.steps.find(s => s.id === this.selected) || typeof dependencyRequest(edge.step, edge.parentId) !== "string") return;
+        setDependencyRequest(edge.step, edge.parentId, input.value());
+        this.draft(); cx.notify();
+      });
+      this.requestInput = input;
+    }
+    this.requestInput.set_value(dependencyRequest(step, parentId));
+    this.editingRequest = { step, parentId };
   }
   picker(id, current, options, choose, glyph, disabled = false) {
     const t = workflowTheme(), selected = options.findIndex(o => o.selected);
@@ -367,6 +414,11 @@ export default class Workflows extends View {
     this.revealNode = this.selected; setShared(PRESENTATION, mode);
     if (mode === "list") this.graphScroll.scroll_to_item(Math.max(0, ordered(this.w.steps).findIndex(s => s.id === this.selected)));
   }
+  setGraphLinks(mode) {
+    setShared(GRAPH_LINKS, mode);
+    this.panning = null;
+    this.revealNode = this.selected;
+  }
   graph(latest) {
     const t = workflowTheme(), steps = ordered(this.w.steps);
     const selectedIndex = steps.findIndex(s => s.id === this.selected), graph = this.presentation === "graph";
@@ -376,7 +428,9 @@ export default class Workflows extends View {
       catch (e) { return String(e.message ?? e); }
     };
     const upError = movement(-1), downError = movement(1);
-    const canvas = graph ? nodeView(this, latest, this.canvasHeight ?? 200) : this.linearView(latest);
+    const preference = shared(GRAPH_LINKS);
+    const links = LINK_MODES.some(m => m.id === preference) ? preference : "all";
+    const canvas = graph ? nodeView(this, latest, this.canvasHeight ?? 200, links) : this.linearView(latest);
     const toggle = (id, text, glyph) => button(`view-${id}`, text, () => this.setPresentation(id), { small: true, kind: "ghost", glyph: this.width >= 340 ? glyph : null, hint: id === "graph" ? "Graph view · connected nodes" : "List view · steps in dependency order" })
       .h(26).bg(this.presentation === id ? t.surface : t.canvas).border_color(this.presentation === id ? t.border : t.canvas)
       .text_color(this.presentation === id ? t.foreground : t.muted).selected(this.presentation === id);
@@ -400,11 +454,18 @@ export default class Workflows extends View {
           .child(button("zoom-out", "", () => zoomGraph(this, 0.8), { small: true, kind: "ghost", glyph: "minus", hint: "Zoom out" }).w(26).h(26).px(0))
           .child(div().w(29).text_center().text_size(10).text_color(t.muted).child(`${Math.round((this.graphFrame?.camera.scale ?? 1) * 100)}%`))
           .child(button("zoom-in", "", () => zoomGraph(this, 1.25), { small: true, kind: "ghost", glyph: "plus", hint: "Zoom in" }).w(26).h(26).px(0))
-          .child(button("fit-graph", "Fit", () => { this.camera = null; this.panning = null; }, { small: true, kind: "ghost", hint: "Fit the entire workflow in view" }).h(26).px(6))))
+          .child(button("fit-graph", "Fit", () => fitGraph(this), { small: true, kind: "ghost", hint: "Fit the entire workflow in view" }).h(26).px(6))))
       .when(!graph && steps.length > 1, el => el.child(div().flex_none().px(14).pb(7).text_size(10).text_color(t.dim)
         .child(isChain(steps) ? "Arrow buttons reorder steps and update this chain." : "Arrow buttons reorder steps. Upstream steps stay first.")))
       .child(graph ? div().flex_1().min_h(0).mx(12).mb(6).child(canvas) : canvas)
-      .when(graph, el => el.child(div().flex_none().px(14).pb(7).text_size(10).text_color(t.dim).child(this.host.floating ? "Select a node to edit in the sidebar · Drag canvas to pan" : "Drag canvas to pan · Drag divider below to resize")))
+      .when(graph && this.graphFrame?.layout.totalEdges > 0, el => el.child(h_flex().flex_none().px(12).pb(6).gap(3).items_center()
+        .child(div().pr(3).text_size(10.5).text_color(t.muted).child("Links"))
+        .children(LINK_MODES.map(m => button("graph-links-" + m.id, m.label, () => this.setGraphLinks(m.id),
+          { small: true, kind: "ghost", hint: m.hint }).h(23).px(6).selected(links === m.id)
+          .bg(links === m.id ? t.surface : t.canvas).border_color(links === m.id ? t.border : t.canvas)
+          .text_color(links === m.id ? t.foreground : t.muted)))
+        .when(this.width >= 310, el => el.child(div().flex_1().min_w(0).truncate().text_right().text_size(10).text_color(t.muted)
+          .child(`${this.graphFrame.layout.edges.length} of ${this.graphFrame.layout.totalEdges}`)))))
       .child(h_flex().flex_none().px(12).pb(10).pt(2).gap(6)
         .child(button("add-step", "Add step", () => this.addStep(), { glyph: "plus", small: true, hint: "Add a step after the selected step" }).flex_1())
         .child(button("independent", "Independent", () => this.addStep(true), { glyph: "branch", small: true, kind: "ghost", hint: "Add a separate starting step with no dependencies" }).flex_1()));
@@ -491,10 +552,9 @@ export default class Workflows extends View {
           .w_full().justify_start().px(0).child(div().flex_1()).child(icon(this.connections ? "chevron-down" : "chevron-right", 13).text_color(t.muted)))
         .child(hint(parents.length ? `Starts after ${parents.join(" + ")}` : "No dependencies. Ready when its turn comes."))
         .when(parents.length > 0, el => el.child(v_flex().gap(6).pt(3)
-          .child(label("Upstream context"))
+          .child(label("Default upstream context"))
           .child(this.picker("context", CONTEXT_OPTIONS.find(o => o.id === contextMode(s))?.name ?? "Choose context", CONTEXT_OPTIONS.map(o => ({ ...o, selected: o.id === contextMode(s) })), mode => { s.upstreamContext = mode; }, "prompt"))
-          .child(hint(contextMode(s) === "summary_files" ? "Receives each parent’s summary, file changes, checks and remaining work. Joins include all direct parents."
-            : contextMode(s) === "files" ? "Receives each parent’s file changes. Inspect those files to continue the work." : "Uses your task and the shared worktree without upstream notes."))))
+          .child(hint("Expand Wait for other steps to request specific evidence or set a connection to wait only."))))
         .when(!parents.length, el => el.child(hint("Independent step · no upstream notes are added.")))
         .when(Boolean(this.connections), el => el.child(v_flex().gap(5)
           .when(this.w.steps.length === 1, el => el.child(hint("Add another step to connect it here.")))
@@ -502,17 +562,21 @@ export default class Workflows extends View {
             const checked = s.upstream.includes(x.id);
             const candidate = copy(this.w); candidate.steps.find(n => n.id === s.id).upstream.push(x.id);
             const cycle = !checked && validate(candidate).some(e => e.startsWith("Cycle"));
-            return button(`link-${x.id}`, x.name, () => { s.upstream = checked ? s.upstream.filter(id => id !== x.id) : [...s.upstream, x.id]; this.draft(); }, { kind: "ghost", disabled: cycle, hint: cycle ? "This connection would create a cycle" : `${checked ? "Disconnect" : "Wait for"} ${x.name}` })
+            const link = button(`link-${x.id}`, x.name, () => {
+              setUpstream(s, checked ? s.upstream.filter(id => id !== x.id) : [...s.upstream, x.id]);
+              this.editingRequest = null; this.draft();
+            }, { kind: "ghost", disabled: cycle, hint: cycle ? "This connection would create a cycle" : `${checked ? "Disconnect" : "Wait for"} ${x.name}` })
               .w_full().justify_start().bg(checked ? tint(t.surface, t.accent, 0.07) : t.surface).border_color(checked ? t.accent : t.border)
               .child(div().flex_1()).child(icon(checked ? "check" : "plus", 13).text_color(checked ? t.accent : t.dim));
+            return checked ? v_flex().gap(4).child(link).child(this.dependencyControls(s, x)) : link;
           })))))
       .child(v_flex().gap(8).pt(9).border_t_1().border_color(t.border)
         .child(button("advanced", "Advanced", () => { this.advanced = !this.advanced; }, { glyph: "sliders", kind: "ghost" })
           .w_full().justify_start().px(0).child(div().flex_1()).child(icon(this.advanced ? "chevron-down" : "chevron-right", 13).text_color(t.muted)))
         .when(Boolean(this.advanced), el => el.child(v_flex().gap(7)
           .child(label("Step timeout"))
-          .child(h_flex().gap(8).items_center().child(div().w(80).child(this.field("timeout"))).child(hint("minutes · 1–180")))
-          .child(hint("At the limit, saves a progress report, allows up to 30 seconds for agent handoff notes, then stops that agent and pauses new launches."))
+          .child(h_flex().gap(8).items_center().child(div().w(80).child(this.field("timeout"))).child(hint(`minutes · 1–${MAX_STEP_TIMEOUT_MINUTES}`)))
+          .child(hint("At the limit, Herdr allows up to two minutes to save a progress report before stopping the agent. New steps wait until you retry."))
           .child(hint("Counts from launch, including time waiting for input. Retry uses the saved report. This is a runtime limit, not a dollar budget.")))));
   }
   reportBody(id, text) {
@@ -544,6 +608,7 @@ export default class Workflows extends View {
           .child(div().text_size(10.5).text_color(t.muted).truncate().child(`${r.spaceName} · ${date}`))
           .child(h_flex().gap(3).h(3).w_full().children(ordered(r.steps).map(s => div().flex_1().h(3).rounded(2).bg(s.status === "queued" ? t.border : colorFor(s.status)))))
           .child(h_flex().gap(6).items_center().child(div().flex_1().text_size(10.5).text_color(t.muted).child(`${complete} of ${r.steps.length} steps complete`))
+            .when(Boolean(r.paused && !r.cancelled && status !== "paused"), el => el.child(badge("paused")))
             .child(badge(status))))
         .child(div().pt(2).child(icon(expanded ? "chevron-down" : "chevron-right", 13).text_color(t.dim))))
         .child(button(`delete-activity-${r.id}`, "", cx => this.deleteWorkflow(r.workflow, cx), {
@@ -552,13 +617,23 @@ export default class Workflows extends View {
       .when(expanded, el => el.child(v_flex().px(12).pb(12).gap(10)
         .child(h_flex().gap(5).items_center().text_color(t.dim).tooltip(r.folder)
           .child(icon("folder", 12)).child(div().min_w(0).truncate().text_size(10.5).child(r.folder)))
+        .when(!deletion && canPauseRun(r), el => el.child(r.paused
+          ? button(`resume-${r.id}`, "Resume run", cx => this.runner.setPaused(r.id, false, cx), { glyph: "play", small: true, hint: "Allow ready steps to start" })
+          : button(`pause-${r.id}`, "Pause run", cx => this.runner.setPaused(r.id, true, cx), { glyph: "pause", small: true, hint: "Hold queued steps. Steps already started keep running." })))
         .when(Boolean(r.cancelError), el => el.child(div().p(8).rounded(7).bg(tint(t.surface, t.blocked, 0.08)).text_color(t.blocked).text_size(11).child(r.cancelError)))
         .children(ordered(r.steps).map((s, i) => {
           const attention = ["needs_input", "result_missing", "failed", "timing_out", "timeout"].includes(s.status);
           const reportKey = `${r.id}/${s.id}`;
           const exists = this.tabExists(s, r);
-          const prerequisites = s.upstream.map(id => r.steps.find(x => x.id === id)).filter(parent => parent && parent.status !== "complete");
-          const detail = s.status === "queued" ? prerequisites.length ? `Waiting for ${prerequisites.map(parent => parent.name).join(" + ")}` : "Queued to start"
+          const parents = s.upstream.map(id => r.steps.find(x => x.id === id)).filter(Boolean);
+          const prerequisites = parents.filter(parent => parent.status !== "complete");
+          const sources = contextParents(r, s);
+          const contextLines = ["summary_files", "files"].flatMap(mode => {
+            const names = sources.filter(p => dependencyMode(s, p.id) === mode).map(p => p.name);
+            const label = mode === "summary_files" && !r.recipientHandoffs ? "Summary + files" : CONTEXT_OPTIONS.find(o => o.id === mode).name;
+            return names.length ? [hint(`${label} from ${names.join(" + ")}`)] : [];
+          });
+          const detail = s.status === "queued" ? r.paused ? "Waiting for Resume" : prerequisites.length ? `Waiting for ${prerequisites.map(parent => parent.name).join(" + ")}` : "Queued to start"
             : s.status === "complete" ? s.handoff?.summaryStatus === "unavailable" ? "Task complete; result unavailable. Open the tab to inspect its output." : [s.model || "Default model", tuningSummary(s)].filter(Boolean).join(" · ") : s.status === "running" ? "Working in its own tab" : s.status === "needs_input" ? "Open the tab to answer. Dependent steps will wait." : s.detail;
           return v_flex().flex_none().gap(7).pt(10).border_t_1().border_color(t.border)
             .child(h_flex().gap(7).items_center()
@@ -568,7 +643,7 @@ export default class Workflows extends View {
             .child(div().min_w(0).whitespace_normal().text_size(11).line_height(1.4).text_color(t.muted).child(previews.get(s.id)))
             .when(Boolean(detail), el => el.child(div().text_size(11).line_height(1.4).text_color(attention ? colorFor(s.status) : t.muted).child(detail)))
             .when(s.status !== "complete" && Boolean(tuningSummary(s)), el => el.child(hint(tuningSummary(s))))
-            .when(s.upstream.length > 0 && s.upstreamContext && s.upstreamContext !== "off", el => el.child(hint(`${CONTEXT_OPTIONS.find(o => o.id === s.upstreamContext)?.name ?? "Context"} from ${s.upstream.map(id => r.steps.find(p => p.id === id)?.name ?? "upstream step").join(" + ")}`)))
+            .children(contextLines)
             .child(h_flex().gap(6).flex_wrap()
               .when(exists, el => el.child(button(`open-${r.id}-${s.id}`, s.status === "needs_input" ? "Answer in tab" : "Open tab", () => this.open(s, r), { small: true, glyph: "arrow-up-right", kind: s.status === "needs_input" ? "primary" : "secondary" })))
               .when(!exists && Boolean(s.tab), el => el.child(div().py(4).text_size(10.5).text_color(t.dim).child("Tab closed")))

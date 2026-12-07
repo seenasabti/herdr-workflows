@@ -72,6 +72,7 @@ try {
     ['map', []], ['audit', ['map']], ['keyboard', ['map']], ['report', ['map', 'audit', 'keyboard']]
   ].map(([id, upstream], i) => ({ id, name: id, agent: 'fixture-' + i, upstream, timeout: 1,
     prompt: `TASK_ID=${id}\nAnalyze usability evidence for this isolated fixture. Do not change project files.` }));
+  steps[3].upstreamRequests = { map: null, audit: 'Which observation did the linked helper verify?' };
   const request = { schemaVersion: 1, requestId: 'core-lifecycle', workflow: { name: 'Isolated usability workflow', steps } };
   files.set(creationPaths(join(root, 'app'), request.requestId).request, JSON.stringify(request));
   assert.equal((await consumeCreationRequest(request.requestId, 'first')).status, 'created');
@@ -92,14 +93,21 @@ try {
   assert.equal(terminalReads.length, 0, 'Result collection must not scrape terminal output');
   const received = await Promise.all(result.steps.map(async step => JSON.parse(await readFile(logs.get(step.terminal), 'utf8')).prompt));
   for (let i = 0; i < received.length; i++) {
-    assert.equal(received[i].replaceAll('\r', ''), submitted.get(result.steps[i].terminal).replaceAll('\r', ''));
+    const delivered = received[i].replaceAll('\r', '');
+    const envelope = /^<hc from="[^"<>\n]+">([\s\S]*)<\/hc>$/.exec(delivered);
+    assert.equal(envelope ? envelope[1] : delivered, submitted.get(result.steps[i].terminal).replaceAll('\r', ''));
     assert.match(result.steps[i].handoff.summary, new RegExp('RESULT_' + steps[i].id));
     assert.equal(result.steps[i].handoff.resultSource.kind, 'result_file');
   }
-  assert.match(received[1], /RESULT_map/);
-  assert.match(received[2], /RESULT_map/);
+  assert.match(received[1], /RESULT_map for audit/);
+  assert.match(received[2], /RESULT_map for keyboard/);
+  assert.doesNotMatch(received[1], /RESULT_map for keyboard|Evidence item/);
+  assert.doesNotMatch(received[2], /RESULT_map for audit|Evidence item/);
   assert.doesNotMatch(received[1], /RESULT_keyboard/); assert.doesNotMatch(received[2], /RESULT_audit/);
-  for (const parent of ['map', 'audit', 'keyboard']) assert.ok(received[3].includes('RESULT_' + parent));
+  assert.match(received[1], /Which observation did the linked helper verify/);
+  assert.doesNotMatch(received[2], /Which observation did the linked helper verify/);
+  assert.doesNotMatch(received[3], /RESULT_map|### map\n/);
+  for (const parent of ['audit', 'keyboard']) assert.ok(received[3].includes('RESULT_' + parent));
   assert.ok(helperWaits.some(wait => wait.terminal === result.steps[1].terminal && !wait.ended && wait.children.some(child => child.reason === 'running')),
     'The runner must keep the audit open while its linked helper is working.');
   const delegated = await readFile(logs.get(result.steps[1].terminal) + '.evidence', 'utf8');

@@ -3,6 +3,7 @@ import { artifactPath, stepDirectory, storeFor, withArtifactWrite } from "./arti
 import { extractHandoff, handoffTag } from "./handoff.js";
 
 export const FILE_RESULT_PROTOCOL = "file_v1";
+export const RECIPIENT_NOTE_LIMIT = 1800;
 export const usesResultFiles = run => run.resultProtocol === FILE_RESULT_PROTOCOL;
 export async function resolveResultStore(run) {
   if (run.resultStore) return run.resultStore;
@@ -47,12 +48,16 @@ mv -f -- "$2.tmp" "$2"`,
   }
   return step.argv;
 }
-export function resultFileInstruction(location, deliverable = "complete requested deliverable", trackChanges = false) {
+export function resultFileInstruction(location, deliverable = "complete requested deliverable", trackChanges = false, recipients = new Map()) {
   return [
     `Result file: ${JSON.stringify(location.path)}`,
     `Handoff tag: ${JSON.stringify(location.tag)}`,
     `Save the ${deliverable} in this file before finishing. This generated result is outside the project; saving it is part of this step even when project edits are prohibited.`,
     'Surround the file content with two standalone delimiter lines: "HERDR_HANDOFF_BEGIN_" followed immediately by the tag, and "HERDR_HANDOFF_END_" followed immediately by the tag. Put only the delimiter on each delimiter line.',
+    ...(recipients.size ? [
+      `Handoff recipients: ${JSON.stringify(Object.fromEntries(recipients))}`,
+      `After the end delimiter, write one line beginning HERDR_RECIPIENT_NOTES_${location.tag} followed by a space and a JSON object keyed by those exact step IDs. Answer each requestedEvidence with the findings you have, or state what evidence is missing. For a task preview, select the decisions, paths or open questions that task needs, or use null when it only needs to wait. Keep each note within ${RECIPIENT_NOTE_LIMIT} characters and the complete deliverable inside the delimiters.`
+    ] : []),
     ...(trackChanges ? [`After the end delimiter, write one line beginning HERDR_CHANGED_FILES_${location.tag} followed by a space and a JSON array. List the Git-root-relative paths changed by this step and its helpers across its attempts. Include both paths for renames. Use [] for read-only work. Exclude changes made by other steps.`] : []),
     `Write to ${JSON.stringify(location.path + ".tmp")} first, then rename it to the result file after the complete content is ready. Keep the complete result within 64,000 characters.`,
     "Your final chat reply may be a short completion summary. The runner reads the result file; terminal output is not a substitute. If saving fails, report the exact error instead of claiming completion."
@@ -65,16 +70,23 @@ export async function readResultFile(location) {
   const text = extractHandoff(raw, location.tag);
   if (!text) throw new Error(`Result file has no complete handoff for this attempt: ${location.path}`);
   const lines = raw.trimEnd().split(/\r?\n/);
-  const prefix = `HERDR_CHANGED_FILES_${location.tag} `;
-  const metadata = lines[lines.length - 1];
-  let changedPaths = null;
-  if (lines[lines.length - 2]?.trim() === `HERDR_HANDOFF_END_${location.tag}` && metadata.startsWith(prefix)) {
-    try {
-      const paths = JSON.parse(metadata.slice(prefix.length));
-      const relativePath = path => typeof path === "string" && !path.includes("\0")
-        && path.split("/").every(part => part && part !== "." && part !== "..");
-      if (Array.isArray(paths) && paths.every(relativePath)) changedPaths = paths;
-    } catch { /* Invalid file metadata leaves the result itself usable. */ }
+  // Only accept metadata immediately after this attempt's closing delimiter.
+  let end = lines.length - 1;
+  while (end >= 0 && /^HERDR_(?:CHANGED_FILES|RECIPIENT_NOTES)_/.test(lines[end])) end--;
+  const trailer = lines[end]?.trim() === `HERDR_HANDOFF_END_${location.tag}` ? lines.slice(end + 1) : [];
+  function metadata(field) {
+    const prefix = `HERDR_${field}_${location.tag} `;
+    const matches = trailer.filter(line => line.startsWith(prefix));
+    if (matches.length !== 1) return null;
+    try { return JSON.parse(matches[0].slice(prefix.length)); }
+    catch { return null; }
   }
-  return { text, changedPaths, source: { kind: "result_file", path: location.path, machine: location.machine } };
+  const paths = metadata("CHANGED_FILES");
+  let changedPaths = null;
+  const relativePath = path => typeof path === "string" && !path.includes("\0")
+    && path.split("/").every(part => part && part !== "." && part !== "..");
+  if (Array.isArray(paths) && paths.every(relativePath)) changedPaths = paths;
+  const notes = metadata("RECIPIENT_NOTES");
+  const recipientNotes = notes && typeof notes === "object" && !Array.isArray(notes) ? notes : {};
+  return { text, changedPaths, recipientNotes, source: { kind: "result_file", path: location.path, machine: location.machine } };
 }

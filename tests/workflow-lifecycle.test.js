@@ -40,7 +40,11 @@ test('analysis workflow creation, fresh sessions, branched handoffs and final re
       assert.ok(id, 'a fresh session needs an identifiable, complete task');
       assert.ok(!prompts.has(address), 'a task must be delivered once per fresh session');
       prompts.set(address, { id, prompt }); sends.push(id);
-      saveAgentResult(prompt, summaries[id]);
+      const notes = {
+        scope: { admin: 'Personas: QA administrator. Inspect setup recovery.', reviewer: 'Trace first-time reviewer navigation.', report: 'Prioritize across QA administration and review.' },
+        admin: { report: summaries.admin }, reviewer: { report: summaries.reviewer }
+      };
+      saveAgentResult(prompt, summaries[id], undefined, notes[id]);
       resultPaths.set(JSON.parse(/^Result file: ("[^\n]+")$/m.exec(prompt)[1]), id);
       return json({ turn: 1, wait: { ended: true, reason: 'status', status: 'done', turn: 2 } });
     }
@@ -91,7 +95,11 @@ test('analysis workflow creation, fresh sessions, branched handoffs and final re
   assert.doesNotMatch(byId.admin, /ADMIN-1|Dashboard table viewport/);
   assert.doesNotMatch(byId.reviewer, /ADMIN-1/, 'sibling agents have independent context');
   assert.match(byId.report, /ADMIN-1/); assert.match(byId.report, /REVIEW-1/);
-  assert.match(byId.report, /Personas: QA administrator/);
+  assert.match(byId.reviewer, /Trace first-time reviewer navigation/);
+  assert.doesNotMatch(byId.reviewer, /Inspect setup recovery/);
+  assert.doesNotMatch(byId.admin, /Trace first-time reviewer navigation/);
+  assert.match(byId.report, /Prioritize across QA administration and review/);
+  assert.doesNotMatch(byId.report, /Inspect setup recovery|Trace first-time reviewer navigation/);
   assert.match(result.steps.at(-1).handoff.text, /Accord usability report: ADMIN-1 and REVIEW-1/);
   assert.equal(result.steps.at(-1).handoff.fileSaved, true);
   assert.deepEqual(state.get(DRAFT), draft);

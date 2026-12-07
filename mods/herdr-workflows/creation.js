@@ -30,7 +30,7 @@ export function normalizeCreationRequest(id, request) {
   const input = request.workflow;
   if (typeof input.name !== "string" || input.name.length > 160 || !Array.isArray(input.steps) || input.steps.length < 1 || input.steps.length > 50) fail("INVALID_WORKFLOW", "Provide a workflow name of at most 160 characters and 1–50 steps.");
   for (const step of input.steps) {
-    keys(step, ["id", "name", "prompt", "agent", "model", "modelMode", "speed", "reasoningEffort", "upstream", "upstreamContext", "timeout"], "Step");
+    keys(step, ["id", "name", "prompt", "agent", "model", "modelMode", "speed", "reasoningEffort", "upstream", "upstreamContext", "upstreamRequests", "timeout"], "Step");
     for (const [key, max] of [["id", 64], ["name", 120], ["prompt", 16000], ["agent", 80], ["model", 200], ["speed", 24], ["reasoningEffort", 24]]) {
       if (step[key] !== undefined && (typeof step[key] !== "string" || step[key].length > max)) fail("INVALID_WORKFLOW", `Step ${key} must be text of at most ${max} characters.`);
     }

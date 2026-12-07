@@ -1,3 +1,6 @@
+import { MAX_STEP_TIMEOUT_MINUTES } from "./graph.js";
+import { requestError } from "./dependencies.js";
+
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const idValid = value => typeof value === "string" && /^[a-z0-9_-]+$/i.test(value) && !["__proto__", "prototype", "constructor"].includes(value);
 const invalid = detail => { throw new Error(`Invalid workflow JSON: ${detail}`); };
@@ -18,6 +21,9 @@ export function normalizeWorkflowImport(value, fallbackId) {
     if (!Array.isArray(input.upstream) || !input.upstream.every(idValid)) invalid(`${label} connections must be an array of step IDs.`);
     if (new Set(input.upstream).size !== input.upstream.length) invalid(`${label} has a duplicate connection.`);
     const result = { id: input.id, name: input.name, prompt: input.prompt, upstream: [...input.upstream] };
+    const handoffError = requestError(input);
+    if (handoffError) invalid(`${label}: ${handoffError}`);
+    if (input.upstreamRequests !== undefined) result.upstreamRequests = { ...input.upstreamRequests };
     for (const key of ["agent", "model", "speed", "reasoningEffort"]) {
       if (input[key] !== undefined && typeof input[key] !== "string") invalid(`${label} ${key} must be text.`);
       result[key] = input[key] ?? "";
@@ -29,7 +35,7 @@ export function normalizeWorkflowImport(value, fallbackId) {
     if (input.upstreamContext !== undefined && !["summary_files", "files", "off"].includes(input.upstreamContext)) invalid(`${label} has an invalid upstream context setting.`);
     result.upstreamContext = input.upstreamContext ?? "summary_files";
     const timeout = input.timeout === undefined ? 30 : input.timeout;
-    if (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout < 1 || timeout > 180) invalid(`${label} timeout must be 1–180 minutes.`);
+    if (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout < 1 || timeout > MAX_STEP_TIMEOUT_MINUTES) invalid(`${label} timeout must be 1–${MAX_STEP_TIMEOUT_MINUTES} minutes.`);
     result.timeout = timeout;
     return result;
   });

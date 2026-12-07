@@ -1,4 +1,6 @@
 import { applyExecutionArgs, executionOptions, normalizeSpeed } from "./execution.js";
+import { dependencyMode, dependencyRequest, requestError, setDependencyRequest, setUpstream } from "./dependencies.js";
+export const MAX_STEP_TIMEOUT_MINUTES = 360;
 export const copy = x => JSON.parse(JSON.stringify(x));
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 export const activeStates = ["queued", "launching", "submitting", "running", "needs_input", "saving_context", "result_missing", "timing_out", "cancelling"];
@@ -36,7 +38,7 @@ export function reorderSteps(steps, id, position) {
   if (broken) throw new Error("Fix the workflow’s connections before reordering steps.");
   const chain = isChain(list), result = copy(list);
   const [moving] = result.splice(from, 1); result.splice(position, 0, moving);
-  if (chain) result.forEach((s, i) => { s.upstream = i ? [result[i - 1].id] : []; });
+  if (chain) result.forEach((s, i) => setUpstream(s, i ? [result[i - 1].id] : []));
   else {
     const indexes = new Map(result.map((s, i) => [s.id, i]));
     for (const s of result) for (const parent of s.upstream) if (indexes.get(parent) >= indexes.get(s.id)) {
@@ -52,12 +54,15 @@ export function restoreRemovedStep(steps, removed) {
   if (steps.some(s => s.id === removed.step.id)) throw new Error("Cannot restore this step because its ID is already in use. Your current workflow was kept.");
   const result = copy(steps), restored = copy(removed.step);
   const ids = new Set(result.map(s => s.id));
-  restored.upstream = restored.upstream.filter(id => ids.has(id));
+  setUpstream(restored, restored.upstream.filter(id => ids.has(id)));
   result.splice(Math.min(removed.index, result.length), 0, restored);
   for (const s of result) {
-    const original = removed.links.find(link => link.id === s.id)?.upstream ?? [];
-    const index = original.indexOf(restored.id);
-    if (index >= 0 && !s.upstream.includes(restored.id)) s.upstream.splice(Math.min(index, s.upstream.length), 0, restored.id);
+    const original = removed.links.find(link => link.id === s.id);
+    const index = original?.upstream.indexOf(restored.id) ?? -1;
+    if (index >= 0 && !s.upstream.includes(restored.id)) {
+      s.upstream.splice(Math.min(index, s.upstream.length), 0, restored.id);
+      setDependencyRequest(s, restored.id, dependencyRequest(original, restored.id));
+    }
   }
   const broken = validate({ name: "Workflow", steps: result }).find(e => e.startsWith("Cycle") || e.includes("missing step") || e.includes("Duplicate step IDs"));
   if (broken) throw new Error("Cannot restore this step because its old connections conflict with your current workflow. Your edits were kept. Adjust the connections, then Undo again.");
@@ -70,16 +75,18 @@ export function validate(w, agents) {
   if (ids.size !== w.steps.length) errors.push("Duplicate step IDs: duplicate this workflow to repair it.");
   for (const s of w.steps) {
     const label = s.name.trim() || "Unnamed step";
+    const handoffError = requestError(s);
+    if (handoffError) errors.push(`${label}: ${handoffError}`);
     if (!s.name.trim() || !s.prompt.trim() || !s.agent) errors.push(`${label}: name, prompt and agent are required.`);
     if (s.modelMode === "custom" && !s.model?.trim()) errors.push(`${label}: enter a custom model ID or choose Default model.`);
-    if (s.upstreamContext != null && !["summary_files", "files", "off"].includes(s.upstreamContext)) errors.push(`${label}: choose Summary + files, Files only or Off for upstream context.`);
+    if (s.upstreamContext != null && !["summary_files", "files", "off"].includes(s.upstreamContext)) errors.push(`${label}: choose Targeted handoff, Files only or Off for upstream context.`);
     if (agents && !agents.some(a => a.installed && a.key === s.agent)) errors.push(`${label}: agent is not installed on this machine.`);
     if (agents) {
       const options = executionOptions(agents.find(a => a.key === s.agent), s.model);
       if (s.speed && !options.speeds.some(o => o.id === normalizeSpeed(s.speed))) errors.push(`${label}: selected speed is unavailable for this model. Choose Default speed or another model.`);
       if (s.reasoningEffort && !options.efforts.some(o => o.id === s.reasoningEffort)) errors.push(`${label}: selected reasoning effort is unavailable for this model. Choose Default effort or another model.`);
     }
-    if (!(Number(s.timeout) >= 1 && Number(s.timeout) <= 180)) errors.push(`${label}: timeout must be 1–180 minutes.`);
+    if (!(Number(s.timeout) >= 1 && Number(s.timeout) <= MAX_STEP_TIMEOUT_MINUTES)) errors.push(`${label}: timeout must be 1–${MAX_STEP_TIMEOUT_MINUTES} minutes.`);
     if (s.upstream.some(id => !ids.has(id))) errors.push(`${label}: a connection points to a missing step.`);
   }
   const visiting = new Set(), visited = new Set();
@@ -97,15 +104,18 @@ export function validate(w, agents) {
 export const MAX_PARALLEL_STEPS = 4;
 export const occupiesSlot = step => ["launching", "submitting", "running", "needs_input", "saving_context"].includes(step.status);
 const haltScheduling = ["failed", "result_missing", "timing_out", "timeout", "cancelling"];
+export function canPauseRun(run) {
+  return !run.cancelled && !run.deleting && run.steps.some(s => s.status === "queued");
+}
 function availableSlots(run) {
-  if (run.cancelled || run.deleting || run.steps.some(s => haltScheduling.includes(s.status) || s.status === "saving_context" && s.recaptureBaseline)) return 0;
+  if (run.paused || run.cancelled || run.deleting || run.steps.some(s => haltScheduling.includes(s.status) || s.status === "saving_context" && s.recaptureBaseline)) return 0;
   const occupied = run.steps.filter(occupiesSlot).length;
   return Math.max(0, (run.maxParallelSteps ?? 1) - occupied);
 }
 function parentsReady(run, step) {
   return step.status === "queued" && step.upstream.every(id => {
     const parent = run.steps.find(p => p.id === id);
-    return parent?.status === "complete" && (run.captureResults !== true || step.upstreamContext !== "summary_files" || parent.handoff?.summaryStatus === "captured");
+    return parent?.status === "complete" && (run.captureResults !== true || dependencyMode(step, id) !== "summary_files" || parent.handoff?.summaryStatus === "captured");
   });
 }
 export function readySteps(run) {

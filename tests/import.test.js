@@ -1,10 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeWorkflowImport } from '../mods/herdr-workflows/import.js';
-import { validate } from '../mods/herdr-workflows/graph.js';
+import { step as newStep, validate } from '../mods/herdr-workflows/graph.js';
 
 const step = (id, upstream = []) => ({ id, name: id, prompt: `Task ${id}`, agent: 'codex', upstream });
 const workflow = () => ({ id: 'workflow-1', name: 'Imported workflow', steps: [step('a'), step('b', ['a'])] });
+
+test('imports independent copies of requests and rejects invalid values or non-parent keys', () => {
+  const input = workflow(), child = input.steps[1];
+  for (const value of [null, 'Return failing test names.']) {
+    child.upstreamRequests = { a: value };
+    const imported = normalizeWorkflowImport(input);
+    assert.deepEqual(imported.steps[1].upstreamRequests, { a: value });
+    imported.steps[1].upstreamRequests.a = 'Edited';
+    assert.equal(child.upstreamRequests.a, value);
+  }
+  for (const requests of [null, [], { a: '  ' }, { a: false }, { a: 'a'.repeat(501) }, { b: null }]) {
+    child.upstreamRequests = requests;
+    assert.throws(() => normalizeWorkflowImport(input), /request|prerequisite/i);
+    assert.ok(validate({ ...input, steps: input.steps.map(s => ({ ...s, timeout: 30 })) }).some(e => /request|prerequisite/i.test(e)));
+  }
+});
 
 test('imports legacy definitions with safe defaults and does not mutate the supplied object', () => {
   const input = workflow(), before = structuredClone(input);
@@ -12,6 +28,7 @@ test('imports legacy definitions with safe defaults and does not mutate the supp
   assert.deepEqual(input, before);
   assert.equal(imported.id, input.id);
   assert.deepEqual(imported.steps[0], { ...step('a'), model: '', speed: '', reasoningEffort: '', upstreamContext: 'summary_files', timeout: 30 });
+  assert.equal(newStep().timeout, imported.steps[0].timeout);
   assert.deepEqual(validate(imported), []);
   imported.steps[1].upstream.push('new');
   assert.deepEqual(input.steps[1].upstream, ['a']);
@@ -75,13 +92,15 @@ test('rejects invalid step text and optional settings without changing the input
 });
 
 test('does not replace invalid supplied timeouts with a default', () => {
-  for (const timeout of [0, -1, 181, null, '', false, '30', NaN, Infinity]) {
+  for (const timeout of [0, -1, 360.01, 361, null, '', false, '30', NaN, Infinity]) {
     const input = workflow(); input.steps[0].timeout = timeout;
-    assert.throws(() => normalizeWorkflowImport(input, 'new-id'), /timeout must be 1–180/);
+    assert.throws(() => normalizeWorkflowImport(input, 'new-id'), /timeout must be 1–360/);
   }
-  for (const timeout of [1, 180]) {
+  for (const timeout of [1, 180, 181, 360]) {
     const input = workflow(); input.steps[0].timeout = timeout;
-    assert.equal(normalizeWorkflowImport(input, 'new-id').steps[0].timeout, timeout);
+    const imported = normalizeWorkflowImport(input, 'new-id');
+    assert.equal(imported.steps[0].timeout, timeout);
+    assert.deepEqual(validate(imported), []);
   }
 });
 

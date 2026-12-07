@@ -43,6 +43,21 @@ test('expanded Activity previews the saved run prompts alongside step status', (
   assert.ok(!strings(view.runCard(run)).includes('TL;DR'));
 });
 
+test('Activity can pause and resume queued work while keeping step failures visible', () => {
+  const run = fixture(), view = setup([run]), cx = { notify() {} };
+  assert.equal(find(view.runCard(run), 'wf-pause-run'), undefined);
+  run.steps[0].status = 'failed';
+  run.steps.push({ id: 'review', name: 'Review', status: 'queued', upstream: ['map'] });
+  view.runner.save(run);
+  const card = () => view.runCard(view.runner.get(run.id));
+  find(card(), 'wf-pause-run').handlers.click[0]({}, cx);
+  const paused = card();
+  for (const label of ['Paused', 'Failed', 'Waiting for Resume']) assert.ok(strings(paused).includes(label));
+  find(paused, 'wf-resume-run').handlers.click[0]({}, cx);
+  assert.equal(view.runner.get(run.id).paused, false);
+  assert.ok(strings(card()).includes('Waiting for Map journeys'));
+});
+
 test('long Result and Report bodies have bounded native viewports around unshrunk complete text', () => {
   const run = fixture(), view = setup([run]), card = view.runCard(run);
   for (const [id, text] of [

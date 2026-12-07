@@ -6,15 +6,15 @@ The helper accepts a UTF-8 JSON object containing exactly `name` and `steps`. Th
 
 A step receives its own prompt, runtime task framing and the selected context from its direct `upstream` parents. It does not inherit the workflow creator's conversation, this skill, sibling sessions or all transitive ancestors. State the project, overall outcome and that step's requirements in every prompt. The runtime's framing explains the assigned step and available handoffs; do not require an executor to navigate Herdr or guess internal result paths.
 
-For example, two read-only walkthroughs named `setup` and `reviews` can each have `"upstream": []`. Give `decide` the parents `["setup", "reviews"]` so it receives both saved results. If a shared discovery step supplies necessary input, give both walkthroughs that same parent. Up to four ready nodes per run can work concurrently. List order gives priority when slots are full. Use dependencies for overlapping write scopes, shared mutable resources and requested sequencing.
+For example, two read-only walkthroughs named `setup` and `reviews` can each have `"upstream": []`. Give `decide` the parents `["setup", "reviews"]` so each walkthrough can send findings to the decision step. If a shared discovery step supplies necessary input, give both walkthroughs that same parent. Up to four ready nodes per run can work concurrently. List order gives priority when slots are full. Use dependencies for overlapping write scopes, shared mutable resources and requested sequencing.
 
 A running step may use subagents at its discretion within its own task, permissions, budget and time limit. The runtime supplies this instruction for all step agents. A helper reports to the step agent, which verifies its evidence, handles failures and publishes the combined result. Use native subagent tools when available, or direct parent-linked Herdr Core helpers on the same machine. A CLI without either option can do the work itself. Capture a user's solo-work requirement in the applicable step prompt. Delegation requires no extra workflow fields, graph nodes or reasoning tier.
 
-Parent context is an excerpt, roughly 7,000 characters per parent and 24,000 total. These are bounds, not promised space for a full report; `upstreamContext` does not make an indirect ancestor's output available. For a join that needs separate audits, include each audit in `upstream`. If a step instead needs complete evidence in files, specify the producer's project-relative output paths and the consumer's explicit reads, with dependencies ensuring those files exist.
+The receiving step can specify `"upstreamRequests": {"tests": "Which tests failed, and where?", "build": null}` when both IDs appear in its `upstream` list. Tests receives the question and Build only gates scheduling. Other connections inherit `upstreamContext`. With the `summary_files` default, the producer uses the consumer’s task preview. Each note is capped at 1,800 characters and joins share a 24,000-character detail budget. For an explicit question, the producer should supply the evidence or identify what is missing. A missing, malformed or null answer gives the consumer the question and a reference to the full result. For a join that needs separate audits, include each audit in `upstream`. If a step instead needs complete evidence in files, specify the producer's project-relative output paths and the consumer's explicit reads, with dependencies ensuring those files exist.
 
 On new runs, every agent CLI receives a concrete result-file path outside the repository. The executor must save its complete deliverable there using the runtime's attempt-specific envelope before finishing; the terminal and final chat reply are not the result transport. The runner validates both task completion and the result file before releasing dependencies. Writing this generated result does not authorize edits to project code or status files. Keep analysis, review and implementation scopes explicit.
 
-Begin the saved result with a compact transfer summary of conclusions, evidence references, checks and open questions needed downstream. Parent excerpts remain bounded, but runtime context also supplies the complete parent result-file path for omitted details. Additional requested artifacts can use explicit shared-worktree paths; do not invent internal result paths or require agents to inspect Herdr's UI or provider logs.
+Begin the saved result with the principal findings. In each recipient’s note, include the decisions, evidence references, checks or open questions that matter to its task. The runtime supplies the full result-file path for further reading. Additional requested artifacts can use explicit shared-worktree paths; do not invent internal result paths or require agents to inspect Herdr's UI or provider logs.
 
 A missing result pauses new launches while agents already running can finish. Recapture retries collection without executing the task again. Do not design a join around silently reconstructing missing audits. Its required evidence should arrive from every direct producer, with any intentionally unverified checks clearly identified in that producer's handoff.
 
@@ -58,7 +58,7 @@ This example assumes inspection found Taskboard's task-list component and the pa
       "id": "implement",
       "name": "Add the completed-task filter",
       "agent": "codex",
-      "prompt": "TL;DR: Add a checkbox that hides completed tasks and test that toggling it preserves task order and data.\n\nProject: Taskboard, a React/TypeScript task-list app. Outcome: let users hide completed tasks without losing them. Read the project instructions and inspect src/tasks/TaskList.tsx and its existing tests. Implement a labelled Hide completed checkbox, initially unchecked. When checked, show only incomplete tasks; unchecking restores every task in its original order. Change the view only: preserve task data, persistence and existing task actions. Show No active tasks when the filter is checked and no tasks remain visible; preserve the existing empty state when unchecked. Keep other UI unchanged. Add focused tests for the default view, toggling, all-complete data and preservation of task data/order. Run npm run typecheck, npm test -- --run and npm run lint. In your final reply give changed files, checks/results and remaining limitations for review. Perform this implementation step only; Herdr handles the workflow.",
+      "prompt": "TL;DR: Add a checkbox that hides completed tasks and test that toggling it preserves task order and data.\n\nProject: Taskboard, a React/TypeScript task-list app. Outcome: let users hide completed tasks without losing them. Read the project instructions and inspect src/tasks/TaskList.tsx and its existing tests. Implement a labelled Hide completed checkbox, initially unchecked. When checked, show only incomplete tasks; unchecking restores every task in its original order. Change the view only: preserve task data, persistence and existing task actions. Show No active tasks when the filter is checked and no tasks remain visible; preserve the existing empty state when unchecked. Keep other UI unchanged. Add focused tests for the default view, toggling, all-complete data and preservation of task data/order. Run npm run typecheck, npm test -- --run and npm run lint. Save the changed files, check results and remaining limitations in your step result. Perform this implementation step only; Herdr handles the workflow.",
       "upstream": [],
       "timeout": 30
     },
@@ -68,7 +68,9 @@ This example assumes inspection found Taskboard's task-list component and the pa
       "agent": "codex",
       "prompt": "TL;DR: Review the completed-task filter for keyboard access, correct empty states and preservation of task data.\n\nProject: Taskboard, a React/TypeScript task-list app. Outcome: let users hide completed tasks without losing them. Review only; do not edit the implementation. Read project instructions, the direct-parent handoff and src/tasks/TaskList.tsx with its tests. Verify that a labelled Hide completed checkbox starts unchecked, checking it shows only incomplete tasks, and unchecking restores every task in original order. Task data, persistence and existing actions must remain intact. No active tasks should appear for an empty filtered view; the existing unfiltered empty state should remain. Check keyboard access and tests for toggling, all-complete data and data/order preservation. Run the relevant existing tests and, as needed, npm run typecheck and npm run lint. Return findings with severity, file:line, failing scenario and recommended correction, plus checks/results and remaining limits; state explicitly if no defects were found. Do not implement fixes or orchestrate other steps.",
       "upstream": ["implement"],
-      "upstreamContext": "summary_files",
+      "upstreamRequests": {
+        "implement": "Which tests cover keyboard access, the empty state and restoration of the original task order? Give test names and flag any unverified behavior."
+      },
       "timeout": 20
     }
   ]
@@ -107,6 +109,10 @@ In this example, finding and operating the control calls for different evidence 
       "agent": "codex",
       "prompt": "TL;DR: Combine the control and list-state findings into a prioritized usability assessment.\n\nWrite a read-only assessment of Taskboard’s completed-task filter using the direct-parent handoffs from control and states. Prioritize issues by their impact on finding the filter, operating it or understanding the list. For each issue, give the evidence location, proposed improvement and a way to verify it. Check each conclusion against the cited evidence and identify gaps. Distinguish browser observations from source-based findings. Save the assessment in your step result.",
       "upstream": ["control", "states"],
+      "upstreamRequests": {
+        "control": "Which keyboard or labeling issues did you observe, and where?",
+        "states": "Which filtered list states were ambiguous, and what evidence supports each finding?"
+      },
       "upstreamContext": "summary_files",
       "timeout": 15
     }
@@ -128,8 +134,9 @@ In this example, finding and operating the control calls for different evidence 
 | `model` | Optional model ID, at most 200 characters; empty uses CLI configuration. |
 | `modelMode` | Optional `default`, `catalog` or `custom`; custom requires a model. |
 | `speed`, `reasoningEffort` | Optional verified execution settings, at most 24 characters each; empty preserves defaults. Runner checks availability before launch. |
-| `upstreamContext` | `summary_files` (default), `files` or `off`. Independent steps receive no upstream context. |
-| `timeout` | Optional number from 1 to 180 minutes; default 30. Includes launch and waiting for input. |
+| `upstreamContext` | `summary_files` (default) requests a targeted handoff on connections without overrides. `files` requests observed paths and `off` skips incoming handoffs. |
+| `upstreamRequests` | Optional object keyed by direct parent ID. A nonblank question of up to 500 characters requests evidence even when the default is `files` or `off`. A `null` value makes the connection wait-only. Omitted keys inherit `upstreamContext`. |
+| `timeout` | Optional number from 1 to 360 minutes (6 hours), default 30. Includes launch and waiting for input. After it expires, the agent has up to two additional minutes to save a handoff for retry. |
 
 The complete request is limited to 200,000 UTF-16 code units, including its JSON envelope. Unknown fields, top-level workflow IDs, runtime state, arbitrary CLI arguments and automatic execution options are rejected.
 

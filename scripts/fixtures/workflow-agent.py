@@ -101,6 +101,11 @@ while True:
                 "".join("Evidence item " + str(n) + " for " + task + ".\n" for n in range(180)) +
                 "END_RESULT_" + task + "\nHERDR_HANDOFF_END_" + tag + "\n" +
                 "HERDR_CHANGED_FILES_" + tag + " []\n")
+        recipients = re.search(r"^Handoff recipients: (.+)$", prompt, re.M)
+        if recipients:
+            notes = {child: f"RESULT_{task} for {child}. {evidence}".strip()
+                     for child in json.loads(recipients.group(1))}
+            body += f"HERDR_RECIPIENT_NOTES_{tag} {json.dumps(notes)}\n"
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = Path(str(path) + ".tmp")
         temporary.write_text(body, encoding="utf-8")

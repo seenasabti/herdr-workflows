@@ -1,0 +1,35 @@
+# Working on herdr-workflows
+
+This repository provides a native Herdr Desktop panel for editing and running agent workflows. Herdr supplies the `herdr`, `gpui-kit` and `gpui-base` modules at runtime. Edit the ES modules in `mods/` directly. The project has no npm dependencies or build step.
+
+## Where to make changes
+
+| Area | Start here |
+| --- | --- |
+| Workflow editor and Activity | `mods/herdr-workflows/main.js` wires the views, commands and runner together. In the same directory, `ui.js` holds shared controls, `node-view.js` renders the graph and `diagram.js` computes its geometry. |
+| Workflow execution | `graph.js` validates dependencies and determines which steps are ready. `runner.js` drives the run lifecycle. `execution.js` handles model capabilities and launch settings. These files live in `mods/herdr-workflows/`. |
+| Prompts, results and recovery | In the primary mod, `task-context.js` builds the step instructions, `context.js` assembles upstream handoffs, `result-file.js` implements the result-file protocol and `checkpoint.js` handles timeout handoffs. |
+| Desktop layout | `layouts/herdr-workflows.json` connects the main panel to the tabs, agents and pane mods under `mods/herdr-workflows-*/`. For docking changes, check both `herdr-workflows/hosting.js` and `herdr-workflows-tabs/workflow-panel.js` under `mods/`. When changing agent colors, keep the three companion mods’ `colors.js` implementations in sync. |
+| Workflow creation | The helper in `skills/herdr-workflows/scripts/create_workflow.py` submits requests. The primary mod’s `creation.js` validates and accepts them. Keep changes to the input format aligned with the [workflow input contract](skills/herdr-workflows/references/workflow-input.md). |
+
+## Behavior to preserve
+
+- Route context by what each step needs. If a review needs findings from an early audit, connect the audit directly to the review. An intervening build step only needs those findings if they affect its task. List order sets scheduling priority.
+- A step’s `upstream` array lists its direct prerequisites. Graph arrows point from prerequisite to consumer. Use `upstreamContext: "files"` when changed paths suffice, or `"off"` when all prerequisites are there only to enforce order. This is the default for each incoming connection. On the receiving step, set `upstreamRequests` by direct parent ID. A question requests evidence from that parent, and `null` makes that connection wait-only.
+- On new runs, a producer answers the question on each connection that requests evidence. For an inherited targeted handoff, it uses the consumer’s task preview. Wait-only parents must finish and supply no incoming context. If an explicit request receives an empty or malformed note, include the question and the parent result path for lookup. Keep the complete deliverable in Activity.
+- New runs start up to four ready steps in saved order. Each runs in a fresh tab in the selected worktree. Release a dependent once its prerequisites have finished, their linked helpers have settled and the required results have been captured.
+- Each new attempt writes its result atomically to the assigned file outside the project. When changing scheduling or capture, keep existing runs on their recorded protocol. Check `migration.js` when changing persisted shared-state keys.
+- Creating a workflow saves it in Library and preserves the current draft. A retry uses the same immutable request ID and a fresh delivery ID. Read the matching reply to distinguish command delivery from acceptance. A retry must never overwrite an edited workflow or recreate a deleted one.
+
+## Verification
+
+Run commands from the repository root. Use a Node.js 22+ release with `node:module.registerHooks` and Python 3.9+.
+
+- `npm test` runs the JavaScript suite followed by the Python helper tests. The JavaScript tests use Herdr and GPUI stubs, so the unit suite can run with Desktop closed.
+- For a focused check, use `node --test tests/runner.test.js` or `python3 -m unittest discover -s tests -p 'skill_helper_test.py'`.
+- For changes to Core transport or prompt delivery, `npm run test:core` exercises real terminals with simulated agents. It requires a running local Herdr Core and the `hc` CLI.
+- For native layout or mod changes, see the [README install section](README.md#install) for the per-mod `herdr-app check` commands and layout setup.
+
+## Response formatting
+
+Use normal-weight Markdown blockquotes (`> ...`) for progress updates. Keep progress updates and whole response paragraphs in normal weight.

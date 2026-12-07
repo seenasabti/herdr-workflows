@@ -187,6 +187,84 @@ test('bounded downstream summaries point to the complete durable result instead 
   assert.ok((await readResultFile(location)).text.includes(lastFinding));
 });
 
+test('a producer addresses notes by direct consumer ID, including ordering-only dependencies', async () => {
+  reset(async () => json({}));
+  const { run, step } = fixture(), location = resultFileLocation(run, step);
+  run.recipientHandoffs = true;
+  const consumer = (id, mode = 'summary_files', upstream = [step.id]) => ({
+    id, name: 'Same display name', upstream, upstreamContext: mode, prompt: 'TL;DR: Inspect ' + id + '.\n\nLong task details.'
+  });
+  const build = consumer('build'), review = consumer('review'), wait = consumer('wait');
+  const filesOnly = consumer('paths', 'files'), off = consumer('off', 'off'), later = consumer('later', 'summary_files', ['build']);
+  run.steps.push(build, review, wait, filesOnly, off, later);
+  const instruction = handoffInstruction(run, step, step.prompt);
+  const previews = JSON.parse(/^Handoff recipients: (.+)$/m.exec(instruction)[1]);
+  assert.deepEqual(Object.keys(previews), ['build', 'review', 'wait']);
+  assert.match(previews.review, /Inspect review/); assert.doesNotMatch(instruction, /Long task details/);
+  const notes = { build: 'Fix parser.ts at line 6.', review: 'Reproduce case E23.', wait: null, paths: 'WRONG', off: 'WRONG', later: 'WRONG' };
+  files.set(location.path, frame(location, 'FULL DELIVERABLE') + '\nHERDR_CHANGED_FILES_' + location.tag + ' []\nHERDR_RECIPIENT_NOTES_' + location.tag + ' ' + JSON.stringify(notes));
+  step.handoff = await collectStepHandoff(run, step);
+  assert.equal(step.handoff.result, 'FULL DELIVERABLE');
+  assert.deepEqual(step.handoff.recipientNotes, { build: notes.build, review: notes.review, wait: null });
+  assert.deepEqual((await readResultFile(location)).changedPaths, []);
+  const packet = child => withUpstreamContext(run, child, child.prompt);
+  assert.match(packet(build), /Fix parser\.ts/); assert.doesNotMatch(packet(build), /case E23|FULL DELIVERABLE|WRONG/);
+  assert.match(packet(review), /case E23/); assert.doesNotMatch(packet(review), /parser\.ts|FULL DELIVERABLE/);
+  assert.equal(packet(wait), wait.prompt); assert.equal(packet(off), off.prompt);
+  assert.doesNotMatch(packet(filesOnly), /case E23|parser\.ts|FULL DELIVERABLE|WRONG|Complete parent result file/);
+  assert.doesNotMatch(packet(later), /case E23|parser\.ts|FULL DELIVERABLE|WRONG/);
+});
+
+test('missing, invalid or stale notes fall back to the result path and a long note stays bounded', async () => {
+  reset(async () => json({}));
+  const { run, step } = fixture(), location = resultFileLocation(run, step);
+  run.recipientHandoffs = true;
+  const child = { id: 'review', upstream: [step.id], upstreamContext: 'summary_files' };
+  run.steps.push(child);
+  const marker = 'HERDR_RECIPIENT_NOTES_' + location.tag;
+  for (const trailer of ['', marker + ' invalid', marker + ' {"review":false}', marker + ' {"review":" "}', marker + ' {"other":"wrong recipient"}', 'HERDR_RECIPIENT_NOTES_old {"review":"stale text"}']) {
+    files.set(location.path, frame(location, 'General report body') + '\n' + trailer);
+    step.handoff = await collectStepHandoff(run, step);
+    const prompt = withUpstreamContext(run, child, 'Review');
+    assert.ok(prompt.includes(location.path)); assert.match(prompt, /No targeted note/);
+    assert.doesNotMatch(prompt, /General report body|wrong recipient|stale text/);
+  }
+  files.set(location.path, frame(location, 'General report body') + '\n' + marker + ' ' + JSON.stringify({ review: 'x'.repeat(2000) }));
+  step.handoff = await collectStepHandoff(run, step);
+  assert.equal(step.handoff.recipientNotes.review.length, 1800);
+  assert.match(withUpstreamContext(run, child, 'Review'), /truncated/);
+});
+
+test('a join requests evidence from one parent, waits for another and inherits files from a third', async () => {
+  reset(async () => json({}));
+  const { run, step: audit } = fixture();
+  const build = { ...audit, id: 'build', name: 'Build' }, edits = { ...audit, id: 'edits', name: 'Edits' };
+  const question = 'Which tests failed after rollback?';
+  const join = { id: 'release', name: 'Release', prompt: 'Decide whether to ship.', upstream: [audit.id, build.id, edits.id],
+    upstreamContext: 'files', upstreamRequests: { [audit.id]: question, build: null } };
+  run.recipientHandoffs = true;
+  run.steps.push(build, edits, join);
+  const packet = () => withUpstreamContext(run, join, join.prompt);
+  const recipients = handoffInstruction(run, audit, audit.prompt).match(/^Handoff recipients: (.+)$/m);
+  assert.deepEqual(JSON.parse(recipients[1]), { release: { requestedEvidence: question } });
+  for (const other of [build, edits]) assert.doesNotMatch(handoffInstruction(run, other, other.prompt), /Handoff recipients:|Which tests failed/);
+  const loc = resultFileLocation(run, audit);
+  build.handoff = { summary: 'BUILD_OUTPUT', files: [{ change: 'added', path: 'build.log' }] };
+  edits.handoff = { summary: 'EDITS_OUTPUT', files: [{ change: 'added', path: 'src/rollback.js' }] };
+  for (const note of ['rollback.test.js failed on case R2.', null]) {
+    files.set(loc.path, frame(loc, 'COMPLETE_AUDIT') + '\nHERDR_RECIPIENT_NOTES_' + loc.tag + ' ' + JSON.stringify({ release: note }));
+    audit.handoff = await collectStepHandoff(run, audit);
+    for (const mode of ['files', 'off']) {
+      join.upstreamContext = mode;
+      const delivered = packet();
+      assert.ok(delivered.includes(loc.path) && delivered.includes(question));
+      assert.match(delivered, note ? /failed on case R2/ : /No targeted note/);
+      assert.doesNotMatch(delivered, /build\.log|### Build|BUILD_OUTPUT|EDITS_OUTPUT|COMPLETE_AUDIT/);
+      assert.equal(delivered.includes('src/rollback.js'), mode === 'files');
+    }
+  }
+});
+
 test('child signals and incomplete helper groups cannot advance a parent or publish an early result', async () => {
   const { run, step } = fixture('custom-cli', 'remote'), runner = new Runner(), pending = [];
   const cx = { spawn(fn) { pending.push(fn(cx)); }, notify() {} };

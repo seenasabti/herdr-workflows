@@ -20,7 +20,7 @@ function core() {
   const records = new Map(), calls = [];
   let next = 0;
   const api = { records, calls, failKill: false, failWrite: false, failInterrupt: false, failList: false, holdHandoff: null, holdLaunch: null, handoffEntered: null };
-  api.handle = async (cmd, args) => {
+  api.handle = async (cmd, args, options) => {
     calls.push([cmd, ...args]);
     if (cmd === 'git') return text(args[0] === 'status' ? ' M progress.txt\n' : ' progress.txt | 1 +\n');
     if (cmd === 'sh') { if (api.failWrite) throw new Error('report directory is read-only'); return result({ written: true }); }
@@ -44,6 +44,7 @@ function core() {
     if (args[0] === 'send') {
       const prompt = args.at(-1);
       if (prompt.startsWith("The workflow's step time limit")) {
+        api.handoffTimeout = options.timeout;
         api.handoffEntered?.();
         if (api.holdHandoff) return api.holdHandoff;
         const tag = prompt.match(/^Handoff tag: ("[^\n]+")$/m);
@@ -66,6 +67,60 @@ function running(api, options = {}) {
   r.update(run.id, 'a', { status: 'running', terminal: 'original', tab: 'original-tab', submittedTurn: 1, launched: Date.now() - 61000, ...options });
   return { r, run, ...ctx };
 }
+
+test('pause lets an in-flight step save its result and holds its dependent across a runner reload', async () => {
+  const api = core();
+  reset(api.handle);
+  const runner = new Runner(), run = runner.start(workflow, agents), { cx, flush } = context();
+  runner.tick(cx);
+  assert.equal(runner.get(run.id).steps[0].status, 'launching');
+  runner.setPaused(run.id, true, cx);
+  await flush();
+  const parent = runner.get(run.id).steps[0];
+  assert.equal(parent.status, 'complete');
+  assert.equal(parent.handoff.summaryStatus, 'captured');
+
+  runner.update(run.id, null, { lease: 0 });
+  const nextOwner = new Runner();
+  nextOwner.tick(cx);
+  nextOwner.launch(run.id, 'b', cx);
+  await flush();
+  assert.equal(nextOwner.get(run.id).owner, nextOwner.owner);
+  assert.equal(nextOwner.get(run.id).steps[1].status, 'queued');
+  assert.equal(api.calls.filter(c => c[0] === 'herdr-app').length, 1);
+  nextOwner.setPaused(run.id, false, cx);
+  nextOwner.setPaused(run.id, false, cx);
+  nextOwner.tick(cx);
+  await flush();
+  assert.deepEqual(nextOwner.get(run.id).steps.map(s => s.status), ['complete', 'complete']);
+  assert.equal(api.calls.filter(c => c[0] === 'herdr-app').length, 2);
+});
+
+test('active timeouts still checkpoint during a pause and resume respects the timeout', async () => {
+  const api = core(), { r, run, cx, flush } = running(api);
+  r.setPaused(run.id, true, cx);
+  r.tick(cx);
+  await flush();
+  assert.equal(r.get(run.id).steps[0].status, 'timeout');
+  assert.ok(r.get(run.id).steps[0].checkpoint);
+  r.setPaused(run.id, false, cx);
+  await flush();
+  assert.equal(r.get(run.id).steps[1].status, 'queued');
+  assert.equal(api.calls.filter(c => c[0] === 'herdr-app').length, 0);
+});
+
+test('cancel ends a paused run and a stale resume cannot launch its steps', async () => {
+  const api = core();
+  reset(api.handle);
+  const runner = new Runner(), run = runner.start(workflow, agents), { cx, flush } = context();
+  runner.setPaused(run.id, true, cx);
+  runner.tick(cx);
+  runner.cancel(run.id, cx);
+  runner.setPaused(run.id, false, cx);
+  await flush();
+  assert.deepEqual(runner.get(run.id).steps.map(s => s.status), ['cancelled', 'cancelled']);
+  assert.equal(api.calls.filter(c => c[0] === 'herdr-app').length, 0);
+});
 
 test('timeout saves progress and agent notes, stops the root and descendants, and retries with context', async () => {
   const api = core(), { r, run, cx, flush } = running(api);
@@ -131,7 +186,13 @@ test('deadline watchdog kills an agent even while the handoff request is still p
   const { r, run, cx, flush, pending } = running(api);
   r.tick(cx); await handoff;
   assert.ok(r.get(run.id).steps[0].checkpoint.text);
-  now += CHECKPOINT_GRACE + 1; r.tick(cx);
+  const started = now;
+  const deadline = r.get(run.id).steps[0].checkpointUntil;
+  assert.equal(deadline - started, 120_000);
+  assert.ok(api.handoffTimeout > 30_000 && api.handoffTimeout <= CHECKPOINT_GRACE);
+  now = deadline - 1; r.tick(cx);
+  assert.equal(api.records.get('original').state, 'live');
+  now = deadline; r.tick(cx);
   await pending.at(-1);
   assert.equal(api.records.get('original').state, 'finished');
   assert.deepEqual(r.get(run.id).steps.map(s => s.status), ['timeout', 'queued']);

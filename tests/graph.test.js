@@ -115,3 +115,30 @@ test('ready branches fill free slots by saved priority, including while a siblin
   steps[3].status = 'complete'; delete run.maxParallelSteps;
   assert.deepEqual(readyIds(), [], 'an old run retains its single occupied slot');
 });
+
+test('a wait-only parent must finish, and an explicit evidence request requires a captured result', () => {
+  const audit = s('audit'), build = s('build');
+  const release = { ...s('release', ['audit', 'build']), upstreamContext: 'off', upstreamRequests: { audit: 'Test names?', build: null } };
+  const run = { captureResults: true, steps: [audit, build, release] };
+  audit.status = 'complete'; build.status = 'complete';
+  assert.deepEqual(readySteps(run), []);
+  audit.handoff = { summaryStatus: 'captured' }; build.status = 'running';
+  assert.deepEqual(readySteps(run), []);
+  build.status = 'complete';
+  assert.deepEqual(readySteps(run), [release]);
+});
+
+test('reordering a chain keeps requests only for edges with the same endpoints', () => {
+  const steps = [s('a'), s('b', ['a']), s('c', ['b']), s('d', ['c'])];
+  steps[1].upstreamRequests = { a: null }; steps[2].upstreamRequests = { b: 'What failed?' }; steps[3].upstreamRequests = { c: 'Which tests?' };
+  const moved = reorderSteps(steps, 'a', 1);
+  assert.deepEqual(moved.map(s => s.upstreamRequests), [undefined, undefined, undefined, { c: 'Which tests?' }]);
+  assert.deepEqual(steps[2].upstreamRequests, { b: 'What failed?' });
+});
+
+test('the editor accepts a six-hour step and rejects longer timeouts before launch', () => {
+  const workflow = { name: 'Long-running step', steps: [{ ...s('a'), timeout: 360 }] };
+  assert.deepEqual(validate(workflow), []);
+  workflow.steps[0].timeout = 361;
+  assert.match(validate(workflow).join('\n'), /timeout must be 1–360 minutes/);
+});

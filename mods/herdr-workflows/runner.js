@@ -1,8 +1,9 @@
 import { exec, spaces, focused, panes, shared, setShared, terminals, machines, checking, knownAgents, readTextFile, home } from "herdr";
-import { copy, uid, occupiesSlot, readySteps, MAX_PARALLEL_STEPS, validate, argvFor, completed, activeStates, hasUnfinishedRun } from "./graph.js";
+import { copy, uid, occupiesSlot, readySteps, MAX_PARALLEL_STEPS, validate, argvFor, completed, activeStates, hasUnfinishedRun, canPauseRun } from "./graph.js";
 import { catalogModels, configuredModel, codexSubagentFeature, claudeEfforts, claudeCatalogModels } from "./execution.js";
 import { CHECKPOINT_GRACE, newCheckpoint, captureProgress, saveCheckpoint, handoffPrompt, readHandoff, retryPrompt } from "./checkpoint.js";
 import { contextMode, needsHandoff, needsFileTracking, snapshotWorktree, handoffInstruction, collectStepHandoff, fallbackHandoff, formatHandoff, withUpstreamContext } from "./context.js";
+import { dependencyMode } from "./dependencies.js";
 import { OWNERSHIP, newArtifactStore, rememberArtifacts, artifactLocations, pendingArtifactWrites, removeArtifactNotes, removeCreationRequests } from "./artifacts.js";
 import { labelKeys, workflowLabel } from "./identity.js";
 import { withTaskContext } from "./task-context.js";
@@ -27,6 +28,9 @@ function startupOutputUnsettled(error, terminal) {
 const parentReply = (reply, terminal) => reply && (reply.terminal == null || reply.terminal === terminal
   || terminal?.includes("/") && reply.terminal === terminal.slice(terminal.lastIndexOf("/") + 1));
 const STARTUP_DELIVERY_LIMIT = 60000, MAX_STATUS_MISMATCHES = 4;
+const CAPTURE_BACKOFF = [5000, 15000];
+const captureDelay = step => CAPTURE_BACKOFF[step.captureRound ?? 0];
+const CAPTURE_EXHAUSTED = "Automatic result capture stopped. Check the step’s output, then use Recapture result to try again.";
 async function json(command, args, timeout = 35000, options = {}) {
   const r = await exec(command, args, { ...options, timeout });
   const value = parseJson(r.stdout), diagnostic = parseJson(r.stderr), fault = value?.error ?? diagnostic?.error;
@@ -192,6 +196,7 @@ export class Runner {
     r.stepDelegation = true;
     r.captureResults = true;
     r.resultProtocol = FILE_RESULT_PROTOCOL;
+    r.recipientHandoffs = true;
     r.artifactStore = newArtifactStore(); rememberArtifacts(r);
     this.save(r); return r;
   }
@@ -223,6 +228,14 @@ export class Runner {
             const report = fallbackHandoff(r, s, "Handoff collection reached its time limit. Inspect the step’s files and tab.");
             report.text = formatHandoff(report, s); this.finishHandoff(r.id, s.id, report);
           } else this.collectHandoff(r.id, s.id, cx);
+        } else if (s.status === "result_missing" || (s.status === "complete" && s.handoff?.summaryStatus === "unavailable"
+          && r.captureResults && r.steps.some(child => child.status === "queued" && child.upstream.includes(s.id) && dependencyMode(child, s.id) === "summary_files"))) {
+          const delay = captureDelay(s);
+          if (delay === undefined && s.status === "result_missing" && s.detail !== CAPTURE_EXHAUSTED) {
+            this.update(r.id, s.id, { detail: CAPTURE_EXHAUSTED });
+          } else if (delay !== undefined && completed(s.completion, s.submittedTurn) && Date.now() >= (s.finished ?? 0) + delay) {
+            this.startRecapture(r.id, s, cx);
+          }
         } else if (this.overdue(s)) {
           this.beginTimeout(r.id, s.id, cx);
         } else if (["running", "needs_input"].includes(s.status) && !this.isBusy(r.id, s.id)) {
@@ -238,7 +251,7 @@ export class Runner {
   launch(id, sid, cx) {
     const run = this.get(id);
     const queued = run?.steps.find(s => s.id === sid);
-    if (run?.owner !== this.owner || run.cancelled || this.deletion(run.workflow) || queued?.status !== "queued" || this.isBusy(id, sid)) return;
+    if (run?.owner !== this.owner || run.paused || run.cancelled || this.deletion(run.workflow) || queued?.status !== "queued" || this.isBusy(id, sid)) return;
     const peers = run.steps.filter(occupiesSlot);
     if (peers.length) {
       // Each baseline spans the shared worktree until collection finishes.
@@ -397,8 +410,10 @@ export class Runner {
     const run = this.get(id), step = run?.steps.find(s => s.id === sid);
     if (!run || run.cancelled || this.deletion(run.workflow) || step?.status !== "saving_context" || step.attempt !== report.attempt) return;
     const missing = report.summaryStatus === "unavailable";
-    const detail = missing ? "The task finished, but its result is missing. Recapture the result; following steps will wait."
-      : report.summaryStatus === "not_requested" ? "Task complete. File-change report saved." : "Task result captured";
+    const delay = captureDelay(step);
+    let detail = report.summaryStatus === "not_requested" ? "Task complete. File-change report saved." : "Task result captured";
+    if (missing) detail = delay === undefined ? CAPTURE_EXHAUSTED
+      : `Task finished. Retrying result capture in ${delay / 1000}s. Following steps will resume after capture.`;
     this.update(id, sid, { status: missing ? "result_missing" : "complete", handoff: report, fileBaseline: null, recaptureBaseline: null, finished: Date.now(), detail });
   }
   recapture(id, sid, cx) {
@@ -408,17 +423,20 @@ export class Runner {
     if (!completed(step.completion, step.submittedTurn)) throw new Error("This attempt has no verified task completion to recapture.");
     if ((run.owner !== this.owner || !(run.maxParallelSteps > 1)) && run.steps.some(step => ["launching", "submitting", "running", "needs_input", "saving_context", "timing_out", "cancelling"].includes(step.status))) throw new Error("Wait for the active step before recapturing a result.");
     this.update(id, null, { owner: this.owner, lease: Date.now() });
+    this.startRecapture(id, step, cx);
+  }
+  startRecapture(id, step, cx) {
     const prior = step.handoff;
-    this.update(id, sid, { status: "saving_context", handoffDeadline: Date.now() + 20000,
-      recaptureBaseline: prior ? { files: prior.files, observedFiles: prior.observedFiles, root: prior.root, warnings: prior.warnings } : null,
+    this.update(id, step.id, { status: "saving_context", captureRound: (step.captureRound ?? 0) + 1, handoffDeadline: Date.now() + 20000,
+      recaptureBaseline: { files: prior?.files ?? null, observedFiles: prior?.observedFiles, root: prior?.root, warnings: prior?.warnings },
       detail: "Recovering the completed reply without rerunning the task…" });
-    this.collectHandoff(id, sid, cx);
+    this.collectHandoff(id, step.id, cx);
   }
   collectHandoff(id, sid, cx) {
-    const run = this.get(id), step = run?.steps.find(s => s.id === sid), key = JSON.stringify([id, sid, step?.attempt]);
+    const run = this.get(id), step = run?.steps.find(s => s.id === sid), key = JSON.stringify([id, sid, step?.attempt, step?.captureRound]);
     if (!run || run.cancelled || this.deletion(run.workflow) || step?.status !== "saving_context" || this.handoffBusy.has(key)) return;
     this.handoffBusy.add(key);
-    const valid = () => { const r = this.get(id), s = r?.steps.find(s => s.id === sid); return r && r.owner === this.owner && !r.cancelled && !this.deletion(r.workflow) && s?.status === "saving_context" && s.attempt === step.attempt && Date.now() < s.handoffDeadline; };
+    const valid = () => { const r = this.get(id), s = r?.steps.find(s => s.id === sid); return r && r.owner === this.owner && !r.cancelled && !this.deletion(r.workflow) && s?.status === "saving_context" && s.attempt === step.attempt && s.captureRound === step.captureRound && Date.now() < s.handoffDeadline; };
     cx.spawn(async cx => {
       try {
         const sharedFileWindow = () => this.get(id)?.steps.find(s => s.id === sid)?.sharedFileWindow;
@@ -470,7 +488,7 @@ export class Runner {
             if (current() && terminal.state === "live" && ["idle", "done"].includes(terminal.status?.state ?? terminal.status)) {
               const remaining = Math.max(1, Math.floor((this.get(id).steps.find(s => s.id === sid).checkpointUntil - Date.now()) / 1000) - 2);
               handoffRequested = true;
-              await json("hc", ["send", "--if", "idle", "--wait", "--timeout", String(remaining), "--", s.terminal, handoffPrompt(report)], Math.min(30000, remaining * 1000 + 1000));
+              await json("hc", ["send", "--if", "idle", "--wait", "--timeout", String(remaining), "--", s.terminal, handoffPrompt(report, remaining)], remaining * 1000 + 1000);
             }
           } catch (e) { report.errors.push(`Agent handoff: ${message(e)}`); }
           if (current() || handoffRequested && report.resultFile && sameTimeout()) {
@@ -516,10 +534,16 @@ export class Runner {
       finally { this.timeoutBusy.delete(key); cx.notify(); }
     });
   }
+  setPaused(id, paused, cx) {
+    const run = this.get(id);
+    if (!run || this.deletion(run.workflow) || !canPauseRun(run) || Boolean(run.paused) === paused) return;
+    this.update(id, null, { paused });
+    if (!paused) this.tick(cx);
+  }
   cancel(id, cx) {
     const r = this.get(id);
     if (!r) return;
-    this.update(id, null, { cancelled: true, cancelError: null });
+    this.update(id, null, { cancelled: true, paused: false, cancelError: null });
     for (const s of r.steps) if (s.status === "queued") this.update(id, s.id, { status: "cancelled", detail: "Cancelled before launch" });
     if (this.cancelBusy.has(id)) return;
     this.cancelBusy.add(id);
@@ -566,7 +590,7 @@ export class Runner {
         }
         this.update(id, sid, { status: "queued", terminal: null, tab: null, submittedTurn: null, blockedTurn: null, launched: null, agentExitedAt: null, timedOutAt: null, timeoutPhase: null, timeoutError: null, timeoutStoppedAt: null,
           stopTargets: null, timeoutTargets: null, launchPending: false, launchUnresolved: false,
-          submittedPrompt: null, submitted: null, taskFinishedAt: null, completion: null, handoffDeadline: null, handoff: null, sharedFileWindow: !rerun && step.sharedFileWindow, fileBaseline: rerun ? null : s.fileBaseline, recaptureBaseline: null, finished: null,
+          submittedPrompt: null, submitted: null, taskFinishedAt: null, completion: null, handoffDeadline: null, handoff: null, sharedFileWindow: !rerun && step.sharedFileWindow, fileBaseline: rerun ? null : s.fileBaseline, recaptureBaseline: null, captureRound: 0, finished: null,
           resultHistory: s.handoff ? [...(s.resultHistory ?? []), { attempt: s.attempt, path: s.handoff.path, notesPath: s.handoff.notesPath, summaryStatus: s.handoff.summaryStatus, finished: s.finished }].slice(-10) : s.resultHistory,
           checkpoint: rerun ? null : s.checkpoint, retryContext: rerun ? null : s.checkpoint ?? s.retryContext,
           checkpointHistory: s.checkpoint ? [...(s.checkpointHistory ?? []).filter(report => report.attempt !== s.checkpoint.attempt), s.checkpoint].slice(-10) : s.checkpointHistory,

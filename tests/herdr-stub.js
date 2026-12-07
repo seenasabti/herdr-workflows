@@ -42,11 +42,16 @@ export const readTextFile = async (path, options) => fileReader ? fileReader(pat
 export const setFileReader = reader => { fileReader = reader; };
 // Simulate a CLI honoring the runtime's output contract. Test bodies supply
 // the actual findings; the fake terminal can independently omit all of them.
-export function saveAgentResult(prompt, body, changedPaths) {
+export function saveAgentResult(prompt, body, changedPaths, recipientNotes) {
   const tag = JSON.parse(/^Handoff tag: ("[^\n]+")$/m.exec(prompt)[1]);
   const framed = `HERDR_HANDOFF_BEGIN_${tag}\n${body}\nHERDR_HANDOFF_END_${tag}`;
   const result = /^Result file: ("[^\n]+")$/m.exec(prompt);
-  if (result) files.set(JSON.parse(result[1]), changedPaths === undefined ? framed : framed + `\nHERDR_CHANGED_FILES_${tag} ${JSON.stringify(changedPaths)}`);
+  if (result) {
+    const lines = [framed];
+    if (changedPaths !== undefined) lines.push(`HERDR_CHANGED_FILES_${tag} ${JSON.stringify(changedPaths)}`);
+    if (recipientNotes !== undefined) lines.push(`HERDR_RECIPIENT_NOTES_${tag} ${JSON.stringify(recipientNotes)}`);
+    files.set(JSON.parse(result[1]), lines.join("\n"));
+  }
   return framed;
 }
 let fileWriter = null;

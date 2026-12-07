@@ -3,19 +3,20 @@ import { stepDirectory, saveCheckpoint } from "./checkpoint.js";
 import { artifactPath, storeFor } from "./artifacts.js";
 import { handoffTag, inlineHandoffInstruction, extractHandoff } from "./handoff.js";
 import { readAgentResult } from "./agent-result.js";
-import { usesResultFiles, resultFileLocation, resultFileInstruction, readResultFile } from "./result-file.js";
+import { usesResultFiles, resultFileLocation, resultFileInstruction, readResultFile, RECIPIENT_NOTE_LIMIT } from "./result-file.js";
+import { promptPreviews } from "./prompt-preview.js";
+import { dependencyMode, dependencyRequest } from "./dependencies.js";
 
 export const CONTEXT_OPTIONS = [
-  { id: "summary_files", name: "Summary + files", description: "What each parent did, files changed, checks and remaining issues." },
+  { id: "summary_files", name: "Targeted handoff", description: "Findings and relevant paths each parent selects for this task." },
   { id: "files", name: "Files only", description: "The files each parent changed, without its summary." },
   { id: "off", name: "Off", description: "Use this step’s task and the shared worktree." }
 ];
 export const contextMode = step => step.upstream.length ? step.upstreamContext ?? "summary_files" : "off";
-// Run settings are materialized at start. Older run snapshots keep their prior behavior.
-const runMode = step => step.upstream.length ? step.upstreamContext ?? "off" : "off";
-export const needsFileTracking = (run, id) => run.steps.some(s => s.upstream.includes(id) && runMode(s) !== "off");
+const recipientsFor = (run, id) => run.steps.filter(child => child.upstream.includes(id) && dependencyMode(child, id) === "summary_files");
+export const needsFileTracking = (run, id) => run.steps.some(s => s.upstream.includes(id) && dependencyMode(s, id) !== "off");
 export const needsHandoff = (run, id) => run.captureResults === true || needsFileTracking(run, id);
-export const needsSummary = (run, id) => run.captureResults === true || run.steps.some(s => s.upstream.includes(id) && runMode(s) === "summary_files");
+export const needsSummary = (run, id) => run.captureResults === true || recipientsFor(run, id).length > 0;
 const SUMMARY_LIMIT = 7000, RESULT_LIMIT = 64000;
 const contextTruncated = "\n[Context excerpt truncated. Read the complete parent result file when provided; otherwise verify omitted evidence from project files.]";
 const clip = (text, size, notice = contextTruncated) => text.length > size ? text.slice(0, Math.max(0, size - notice.length)) + notice : text;
@@ -89,12 +90,19 @@ export function handoffLocation(run, step) {
 export function handoffInstruction(run, step, prompt) {
   if (!needsSummary(run, step.id)) return prompt;
   const location = handoffLocation(run, step);
+  const recipients = run.recipientHandoffs ? recipientsFor(run, step.id) : [];
+  const previews = promptPreviews(recipients);
+  for (const child of recipients) {
+    const request = dependencyRequest(child, step.id);
+    if (typeof request === "string") previews.set(child.id, { requestedEvidence: request });
+  }
   return [prompt, "", run.captureResults ? "## Save this step’s result" : "## Handoff for connected workflow steps",
     usesResultFiles(run) ? "Save your task result, including the requested deliverable, using the result-file contract below."
       : location.handoffTag ? run.captureResults ? "Put your task result, including the requested deliverable, inside the delimited block in your final reply." : "Include a concise handoff in your final reply, as text." : `Before your final reply, write a concise Markdown handoff to ${JSON.stringify(location.notesPath)}. Create its parent directory if needed.`,
-    "Begin with a compact transfer summary containing the actual key findings (with IDs where used) or decisions, essential evidence or artifact locations, and anything dependent steps still need. Downstream agents may receive only the beginning of this result: put substantive outcomes before method, coverage and supporting detail. Saying that you completed the task or found several issues does not convey those outcomes.",
+    run.recipientHandoffs ? "Begin the complete deliverable with the key findings or decisions and supporting evidence."
+      : "Begin with a compact transfer summary containing the actual key findings (with IDs where used) or decisions, essential evidence or artifact locations, and anything dependent steps still need. Downstream agents may receive only the beginning of this result: put substantive outcomes before method, coverage and supporting detail. Saying that you completed the task or found several issues does not convey those outcomes.",
     "Record this step’s outcomes, concrete findings or decisions, relevant evidence and artifact locations, files touched, checks actually run and their results, limitations and any unfinished work. Include the information a dependent step needs; do not refer it to an earlier conversation it cannot see.",
-    usesResultFiles(run) ? resultFileInstruction(resultFileLocation(run, step), undefined, run.maxParallelSteps > 1 && needsFileTracking(run, step.id)) : location.handoffTag ? inlineHandoffInstruction(location.handoffTag) : "If writing the handoff is unavailable, include those details in your final reply.",
+    usesResultFiles(run) ? resultFileInstruction(resultFileLocation(run, step), undefined, run.maxParallelSteps > 1 && needsFileTracking(run, step.id), previews) : location.handoffTag ? inlineHandoffInstruction(location.handoffTag) : "If writing the handoff is unavailable, include those details in your final reply.",
     "Finish when this step’s requested work and final reply are complete. The workflow runner schedules the remaining steps."
   ].join("\n");
 }
@@ -168,7 +176,7 @@ export async function collectStepHandoff(run, step, valid = () => true, sleep = 
     if (filesRequested && (!step.fileBaseline?.available || !after?.available)) warnings.push(step.fileBaseline?.error || after?.error || "Per-step file tracking is unavailable.");
     if (filesRequested && (step.fileBaseline?.partial || after?.partial)) warnings.push("File tracking is partial because of repository size, unsupported file types or collection limits.");
   }
-  if (captured?.length > SUMMARY_LIMIT) warnings.push("Only a summary excerpt is passed downstream; omitted details remain in this step’s captured result in Activity or its tab.");
+  if (!run.recipientHandoffs && captured?.length > SUMMARY_LIMIT) warnings.push("Only a summary excerpt is passed downstream; omitted details remain in this step’s captured result in Activity or its tab.");
   if (captured?.length > RESULT_LIMIT) warnings.push("The stored result reached its size limit; inspect the step’s tab for the remainder.");
   let files = prior ? prior.files : filesRequested ? changedFiles(step.fileBaseline, after) : null;
   const observed = prior ? prior.observedFiles : files?.length && sharedFileWindow() ? files : null;
@@ -187,6 +195,16 @@ export async function collectStepHandoff(run, step, valid = () => true, sleep = 
     ...(capture?.source ? { resultSource: capture.source } : {}),
     summaryTruncated: Boolean(captured?.length > SUMMARY_LIMIT), resultTruncated: Boolean(captured?.length > RESULT_LIMIT),
     terminalExcerpt: capture?.excerpt || "", filesRequested, files, warnings, errors: [], fileSaved: false };
+  if (run.recipientHandoffs && capture?.recipientNotes) {
+    const entries = [];
+    for (const child of recipientsFor(run, step.id)) {
+      if (!Object.hasOwn(capture.recipientNotes, child.id)) continue;
+      const note = capture.recipientNotes[child.id];
+      if (note === null && dependencyRequest(child, step.id) === undefined) entries.push([child.id, null]);
+      else if (typeof note === "string" && note.trim()) entries.push([child.id, clip(note.trim(), RECIPIENT_NOTE_LIMIT, "\n[Note truncated]")]);
+    }
+    report.recipientNotes = Object.fromEntries(entries);
+  }
   report.text = formatHandoff(report, step);
   if (!valid()) return null;
   if (location.handoffTag && captured) {
@@ -222,15 +240,31 @@ function contextBudgets(details) {
   }
   return budgets;
 }
+export function contextParents(run, step) {
+  return [...new Set(step.upstream)].map(id => run.steps.find(s => s.id === id)).filter(parent => {
+    if (!parent) return false;
+    const mode = dependencyMode(step, parent.id);
+    if (mode === "off") return false;
+    return !(mode === "summary_files" && run.recipientHandoffs && parent.handoff?.recipientNotes?.[step.id] === null
+      && dependencyRequest(step, parent.id) === undefined);
+  });
+}
 export function withUpstreamContext(run, step, prompt) {
-  const mode = runMode(step);
-  if (mode === "off") return prompt;
-  const parents = [...new Set(step.upstream)].map(id => run.steps.find(s => s.id === id)).filter(Boolean);
+  const parents = contextParents(run, step);
   if (!parents.length) return prompt;
   const details = parents.map(parent => {
+    const mode = dependencyMode(step, parent.id);
     const report = parent.handoff;
     const unavailable = report && unavailableSummary(report);
     const resultFile = report?.resultSource?.kind === "result_file" ? report.resultSource.path : null;
+    if (run.recipientHandoffs && mode === "summary_files") {
+      if (!report || unavailable || !resultFile) return "Parent result unavailable. Verify required inputs in the shared worktree.";
+      const note = report.recipientNotes?.[step.id];
+      const request = dependencyRequest(step, parent.id);
+      return [`Complete parent result file: ${JSON.stringify(resultFile)}`,
+        ...(typeof request === "string" ? [`Requested evidence: ${JSON.stringify(request)}`] : []),
+        typeof note === "string" ? note : "No targeted note was saved for this task. Consult the parent result file if you need its evidence."].join("\n");
+    }
     const detail = report ? [
       ...(mode === "summary_files" ? [unavailable ? "Parent result unavailable. Do not infer findings or checks from completion status."
         : report.summaryTruncated ? resultFile ? "Partial parent result: read the complete result file for omitted findings and evidence." : "Partial parent result: only an excerpt is included. Recover omitted evidence from project files or ask the user to inspect the parent tab."

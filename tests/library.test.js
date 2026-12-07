@@ -7,7 +7,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { reset, state, uiActions } = await import('./herdr-stub.js');
-const { pathTo, pointerClick } = await import('./gpui-stub.js');
+const { pathTo, pointerClick, Textarea, TextareaState, div } = await import('./gpui-stub.js');
 const { default: Workflows } = await import('../mods/herdr-workflows/main.js');
 const { Runner, LIBRARY, DRAFT, RUNS, DELETIONS } = await import('../mods/herdr-workflows/runner.js');
 const { GraphState } = await import('../mods/herdr-workflows/hosting.js');
@@ -27,6 +27,32 @@ function setup(open = false) {
 }
 function menuFor(view) { const menu = view.libraryMenu({ notify() {} }); menu.isOpen = () => view.library; return menu; }
 const find = (menu, id) => pathTo(menu, node => node.id === id)?.at(-1);
+
+test('editing a dependency request persists through save, removal and undo without changing another parent', t => {
+  const { view } = setup(), consumer = view.w.steps[0], cx = { notify() {} };
+  const a = { ...consumer, id: 'a', name: 'Tests' }, b = { ...consumer, id: 'b', name: 'Build' };
+  view.w.steps.unshift(a, b);
+  consumer.upstream = ['a', 'b'];
+  TextareaState.new = () => ({
+    set_value(value) { this.text = value; }, value() { return this.text; },
+    on(_name, change) { this.edit = value => { this.text = value; change({}, cx); }; }
+  });
+  Textarea.new = () => div();
+  t.after(() => { delete TextareaState.new; delete Textarea.new; });
+  const choose = (parent, mode) => find(view.dependencyControls(consumer, parent), 'wf-dependency-' + parent.id + '-' + mode).handlers.click[0]({}, cx);
+  choose(a, 1); view.dependencyControls(consumer, a);
+  const field = view.requestInput;
+  field.edit('Which tests failed?'); choose(b, 2);
+  assert.deepEqual(state.get(DRAFT).steps.at(-1).upstreamRequests, { a: 'Which tests failed?', b: null });
+  choose(a, 0); field.edit('Stale edit');
+  assert.deepEqual(consumer.upstreamRequests, { b: null });
+  choose(a, 1); view.dependencyControls(consumer, a); view.requestInput.edit('Which tests failed?');
+  view.save(); view.load(state.get(LIBRARY).find(w => w.id === view.w.id));
+  view.select('a'); view.removeStep();
+  assert.deepEqual(view.w.steps.at(-1).upstreamRequests, { b: null });
+  view.undoRemove();
+  assert.deepEqual(view.w.steps.at(-1).upstreamRequests, { a: 'Which tests failed?', b: null });
+});
 
 test('Library trigger opens and closes through its native mouse-down owner', () => {
   const { view, draft } = setup();

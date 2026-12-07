@@ -17,13 +17,14 @@ test('diamond graph separates branches, centers the join, and preserves workflow
   for (const edge of graph.edges) {
     const a = graph.nodes.find(n => n.id === edge.from), b = graph.nodes.find(n => n.id === edge.to);
     close(edge.start.x, a.x + a.width / 2); close(edge.start.y, a.y + a.height);
-    close(edge.end.x, b.x + b.width / 2); close(edge.end.y, b.y);
+    assert.ok(edge.end.x > b.x && edge.end.x < b.x + b.width); close(edge.end.y, b.y);
     assert.equal(edge.laneX, null); assert.equal(edge.invalid, false);
   }
+  assert.ok(graph.edges.find(e => e.from === 'left').end.x < graph.edges.find(e => e.from === 'right').end.x);
 });
 
 test('long connections bypass intermediate nodes and independent roots remain visible', () => {
-  const graph = layoutGraph([step('a'), step('b', ['a']), step('c', ['b', 'a']), step('independent')]);
+  const graph = layoutGraph([step('a'), step('b', ['a']), step('c', ['b', 'a']), step('independent')], 'all');
   const edge = graph.edges.find(e => e.from === 'a' && e.to === 'c');
   assert.ok(edge.laneX > Math.max(...graph.nodes.filter(n => n.id !== 'independent').map(n => n.x + n.width)));
   assert.ok(edge.laneX < graph.nodes.find(n => n.id === 'independent').x);
@@ -60,7 +61,7 @@ test('connected branches stay aligned when scheduler priorities would cross thei
 });
 
 test('bypass edges reserve space before the next independent component', () => {
-  const graph = layoutGraph([step('a'), step('b', ['a']), step('c', ['b', 'a']), step('x'), step('y', ['x']), step('z', ['x', 'y'])]);
+  const graph = layoutGraph([step('a'), step('b', ['a']), step('c', ['b', 'a']), step('x'), step('y', ['x']), step('z', ['x', 'y'])], 'all');
   const node = id => graph.nodes.find(n => n.id === id);
   const firstLane = graph.edges.find(e => e.from === 'a' && e.to === 'c').laneX;
   const secondLane = graph.edges.find(e => e.from === 'x' && e.to === 'z').laneX;
@@ -107,4 +108,52 @@ test('selecting an offscreen node reveals it without moving a visible node', () 
   const revealed = revealNode(camera, { ...node, x: 500, y: 900 }, 300, 200);
   close(500 + 88 + revealed.x, 150); close(900 + 38 + revealed.y, 100);
   assert.deepEqual(revealNode(camera, undefined, 300, 200), camera);
+});
+
+test('the release workflow overview shows the fork and join while every explicit handoff stays inspectable', () => {
+  const inputs = [[], [1], [1, 2], [1, 2, 3], [3, 4], [5, 4], [4, 6], [4, 7, 5],
+    [1, 3, 4, 8], [4, 5, 6, 7, 8, 9], [1, 3, 4, 5, 6, 9], [4, 5, 6, 7, 8, 9, 10, 11]];
+  const steps = inputs.map((upstream, i) => step(String(i + 1), upstream.map(String)));
+  const snapshot = structuredClone(steps), overview = layoutGraph(steps, 'order'), all = layoutGraph(steps);
+  const pairs = edges => edges.map(e => e.from + '-' + e.to).sort();
+  const saved = steps.flatMap(to => to.upstream.map(from => ({ from, to: to.id })));
+  assert.deepEqual(pairs(overview.edges), ['1-2', '2-3', '3-4', '4-5', '5-6', '6-7', '7-8', '8-9', '9-10', '9-11', '10-12', '11-12'].sort());
+  assert.ok(overview.edges.every(e => e.laneX === null));
+  assert.equal(overview.totalEdges, 39);
+  assert.deepEqual(pairs(all.edges), pairs(saved));
+  assert.deepEqual(all.nodes, overview.nodes);
+  const rootRails = all.edges.filter(e => e.from === '1' && e.laneX !== null);
+  assert.ok(rootRails.length > 1 && rootRails.every(e => e.laneX === rootRails[0].laneX));
+  for (const { id } of steps) {
+    const focused = layoutGraph(steps, 'selected', id);
+    assert.deepEqual(focused.nodes, all.nodes);
+    assert.deepEqual(pairs(focused.edges), pairs(saved.filter(e => e.from === id || e.to === id)));
+  }
+  // In the reported graph, 4 and 5 both feed 8 via long arrows. Two
+  // different sources must never share a horizontal approach to a row.
+  const entries = new Map();
+  for (const edge of all.edges.filter(e => e.laneX !== null)) {
+    assert.ok(edge.start.y < edge.exitY && edge.exitY < edge.entryY && edge.entryY < edge.end.y);
+    assert.equal(entries.get(edge.entryY) ?? edge.from, edge.from);
+    entries.set(edge.entryY, edge.from);
+  }
+  assert.deepEqual(steps, snapshot);
+});
+
+test('overview keeps a long dependency when the other parent has no path from its source', () => {
+  const graph = layoutGraph([step('a'), step('b'), step('c', ['b']), step('d', ['c']), step('e', ['d', 'a'])], 'order');
+  assert.equal(graph.edges.length, 4);
+  assert.ok(graph.edges.find(e => e.from === 'a' && e.to === 'e').laneX > 0);
+});
+
+test('large graphs open at reading size around the selected step and Fit still shows the whole workflow', () => {
+  const layout = layoutGraph(Array.from({ length: 80 }, (_, i) => step(String(i), i ? [String(i - 1)] : [])));
+  const width = 300, height = 210, node = layout.nodes[66];
+  const initial = graphCamera(layout, width, height, null, node);
+  assert.ok(initial.scale >= 0.9);
+  assert.deepEqual(revealNode(initial, node, width, height), initial);
+  const fit = graphCamera(layout, width, height, { fit: true }, node);
+  assert.ok(fit.scale * layout.height <= height);
+  assert.ok(fit.scale < initial.scale);
+  assert.deepEqual(graphCamera(layout, width, height, initial, layout.nodes[0]), initial);
 });
