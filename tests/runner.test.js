@@ -43,7 +43,10 @@ test('runner waits for readiness, captures a Claude step, and launches its Codex
   assert.equal(tab, 1); assert.equal(r.get(run.id).steps[0].status, 'complete');
   const firstLaunch = JSON.parse(calls.find(x => x[0] === 'herdr-app')[3]);
   const firstLocation = resultFileLocation(run, run.steps[0]);
-  assert.deepEqual(firstLaunch.argv, [...claude.run, '--model', 'first', '--add-dir', dirname(firstLocation.path)]);
+  assert.deepEqual(firstLaunch.argv.slice(0, -1), [...claude.run, '--model', 'first', '--settings']);
+  assert.deepEqual(JSON.parse(firstLaunch.argv.at(-1)), {
+    permissions: { additionalDirectories: [dirname(firstLocation.path)] },
+  });
   assert.equal(r.get(run.id).steps[0].handoff.resultSource.path, firstLocation.path);
   const firstSend = calls.find(x => x[1] === 'send');
   assert.equal(firstSend.at(-2), 't1');

@@ -1,6 +1,7 @@
 import { exec, readTextFile } from "herdr";
 import { artifactPath, stepDirectory, storeFor, withArtifactWrite } from "./artifacts.js";
 import { extractHandoff, handoffTag } from "./handoff.js";
+import { claudeSettingsArgs } from "./execution.js";
 
 export const FILE_RESULT_PROTOCOL = "file_v1";
 export const RECIPIENT_NOTE_LIMIT = 1800;
@@ -39,9 +40,17 @@ mv -f -- "$2.tmp" "$2"`,
       "herdr-prepare-result", directory, location.path], { on: location.machine, timeout: 4000 });
     if (result.code !== 0) throw new Error(result.stderr || `Could not prepare the result file at ${location.path}.`);
   });
-  if (["codex", "claude"].includes(step.agent) || /(^|[\\/])(?:codex|claude)(?:\.exe)?$/.test(step.argv[0])) {
-    // Keep the launcher and its sandbox policy intact. Both completion and
-    // timeout files use this step's directory, including on remote machines.
+  const launcher = step.argv[0].split(/[\\/]/).at(-1).replace(/\.exe$/, "");
+  if (step.agent === "claude" || launcher === "claude") {
+    const args = claudeSettingsArgs(step.argv, settings => {
+      const permissions = settings.permissions ?? {}, directories = permissions.additionalDirectories ?? [];
+      if (directories.includes(directory)) return settings;
+      return { ...settings, permissions: { ...permissions, additionalDirectories: [...directories, directory] } };
+    });
+    // A launcher that passes a settings file gets the directory as --add-dir.
+    if (args) return args;
+  }
+  if (["codex", "claude"].includes(step.agent) || ["codex", "claude"].includes(launcher)) {
     if (!step.argv.some((arg, i) => arg === "--add-dir=" + directory || arg === "--add-dir" && step.argv[i + 1] === directory)) {
       return [...step.argv, "--add-dir", directory];
     }

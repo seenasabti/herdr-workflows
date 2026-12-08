@@ -93,6 +93,26 @@ function launcherSetsSubagents(argv) {
   return false;
 }
 
+// Claude Code reads one `--settings` value per session. Merge into inline JSON
+// with `update`, which returns its argument unchanged when nothing is needed.
+// A settings file stays with Claude: return null rather than copy its contents.
+export function claudeSettingsArgs(argv, update) {
+  const index = argv.findLastIndex(arg => arg === "--settings" || arg.startsWith("--settings="));
+  const separate = argv[index] === "--settings";
+  const input = index < 0 ? "{}" : separate ? argv[index + 1] : argv[index].slice("--settings=".length);
+  if (typeof input !== "string" || !input.trimStart().startsWith("{")) return null;
+  let settings;
+  try { settings = JSON.parse(input); } catch { settings = null; }
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+    throw new Error("The Claude Code launch command passes --settings that is not a JSON object. Fix it in programs.json, then run again.");
+  }
+  const next = update(settings);
+  if (next === settings && index >= 0) return argv;
+  const value = JSON.stringify(next);
+  if (index < 0) return [...argv, "--settings", value];
+  return [...argv.slice(0, index), "--settings", value, ...argv.slice(index + (separate ? 2 : 1))];
+}
+
 export function applyExecutionArgs(argv, tuning, agent, model) {
   const speed = normalizeSpeed(tuning?.speed || ""), effort = tuning?.reasoningEffort || "";
   if (agent?.executionKind === "codex" && subagentFeatures.includes(agent.subagentFeature) && !launcherSetsSubagents(argv)) {
@@ -108,8 +128,9 @@ export function applyExecutionArgs(argv, tuning, agent, model) {
     if (effort) result.push("--effort", effort);
     if (speed) {
       // `--settings` applies to this session only and is never saved.
-      if (result.some(arg => arg === "--settings" || arg.startsWith("--settings="))) throw new Error("This agent’s launch command already passes --settings. Choose Default speed.");
-      result.push("--settings", JSON.stringify({ fastMode: speed === "priority" }));
+      const merged = claudeSettingsArgs(result, settings => ({ ...settings, fastMode: speed === "priority" }));
+      if (!merged) throw new Error("This agent’s launch command passes a --settings file. Choose Default speed, or pass its settings as inline JSON.");
+      result = merged;
     }
     return result;
   }

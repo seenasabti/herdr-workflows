@@ -125,5 +125,7 @@ test('Claude Code offers Standard and Fast only for catalog models with fast mod
   assert.deepEqual(argvFor(agent, 'claude-opus-5-5', agent, { speed: 'default' }), ['claude', '--model', 'claude-opus-5-5', '--settings', '{"fastMode":false}']);
   assert.deepEqual(argvFor({ ...agent, run: ['claude', '--effort', 'low'] }, 'claude-opus-5-5', agent, { speed: 'priority' }), ['claude', '--effort', 'low', '--model', 'claude-opus-5-5', '--settings', '{"fastMode":true}']);
   assert.throws(() => argvFor(agent, 'claude-opus-4-6', agent, { speed: 'priority' }), /selected speed/);
-  assert.throws(() => argvFor({ ...agent, run: ['claude', '--settings', '{}'] }, 'claude-opus-5-5', agent, { speed: 'priority' }), /already passes --settings/);
+  assert.deepEqual(argvFor({ ...agent, run: ['claude', '--settings', '{"model":"x"}'] }, 'claude-opus-5-5', agent, { speed: 'priority' }), ['claude', '--settings', '{"model":"x","fastMode":true}', '--model', 'claude-opus-5-5']);
+  assert.throws(() => argvFor({ ...agent, run: ['claude', '--settings', './settings.json'] }, 'claude-opus-5-5', agent, { speed: 'priority' }), /passes a --settings file/);
+  assert.throws(() => argvFor({ ...agent, run: ['claude', '--settings={oops'] }, 'claude-opus-5-5', agent, { speed: 'priority' }), /not a JSON object/);
 });

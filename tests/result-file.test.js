@@ -64,11 +64,19 @@ test('a custom Claude executable gets its remote result directory once across re
     assert.equal(args.at(-2), directory);
     return json({});
   });
-  step.argv = ['/opt/tools/claude', '--permission-mode', 'default', '--add-dir', '/shared docs'];
+  const original = ['/opt/tools/claude', '--permission-mode', 'default', '--add-dir', '/shared docs'];
+  const settings = { fastMode: true, permissions: { additionalDirectories: ['/more docs'], deny: ['Bash(git push *)'] } };
+  step.argv = [...original, '--settings=' + JSON.stringify(settings)];
   const argv = await prepareResultFile(run, step);
-  assert.deepEqual(argv, [...step.argv, '--add-dir', directory]);
+  assert.deepEqual(argv.slice(0, -2), original);
+  assert.equal(argv.at(-2), '--settings');
+  assert.deepEqual(JSON.parse(argv.at(-1)), {
+    ...settings, permissions: { ...settings.permissions, additionalDirectories: ['/more docs', directory] },
+  });
   assert.equal(dirname(resultFileLocation(run, step, 'timeout').path), directory);
   assert.deepEqual(await prepareResultFile(run, { ...step, attempt: 1, argv }), argv);
+  const fileSettings = { ...step, argv: [...original, '--settings', './claude-settings.json'] };
+  assert.deepEqual(await prepareResultFile(run, fileSettings), [...fileSettings.argv, '--add-dir', directory]);
   const other = { ...step, argv: ['/opt/tools/custom-cli'] };
   assert.deepEqual(await prepareResultFile(run, other), other.argv);
 });
