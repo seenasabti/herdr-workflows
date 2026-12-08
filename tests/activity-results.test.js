@@ -58,6 +58,23 @@ test('Activity can pause and resume queued work while keeping step failures visi
   assert.ok(strings(card()).includes('Waiting for Map journeys'));
 });
 
+test('expanded Activity groups run actions in a wrapping row with one labeled workflow delete', () => {
+  const run = fixture();
+  run.steps[0].status = 'queued';
+  const view = setup([run]), card = view.runCard(run);
+  const row = pathTo(card, node => node.id === 'wf-cancel-run').at(-2);
+  assert.equal(row.kind, 'h_flex');
+  assert.ok(Object.hasOwn(row.values, 'flex_wrap'));
+  assert.deepEqual(row.nodes.map(node => node.id), ['wf-pause-run', 'wf-cancel-run', 'wf-delete-workflow-run-run']);
+  assert.equal(strings(row.nodes[2]), 'Delete workflow');
+  assert.equal(find(card, 'wf-delete-activity-run'), undefined);
+
+  view.expanded[run.id] = false;
+  const collapsed = view.runCard(run);
+  assert.ok(find(collapsed, 'wf-delete-activity-run'));
+  assert.equal(find(collapsed, 'wf-delete-workflow-run-run'), undefined);
+});
+
 test('long Result and Report bodies have bounded native viewports around unshrunk complete text', () => {
   const run = fixture(), view = setup([run]), card = view.runCard(run);
   for (const [id, text] of [

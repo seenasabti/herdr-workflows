@@ -597,6 +597,10 @@ export default class Workflows extends View {
     const canRerun = expanded && status === "complete" && !deletion && !hasUnfinishedRun(all, r.workflow, r.space, r.id);
     const date = new Date(r.created).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const previews = expanded ? promptPreviews(r.steps) : null;
+    const deleteButton = button(`${expanded ? "delete-workflow-run" : "delete-activity"}-${r.id}`, expanded ? "Delete workflow" : "", cx => this.deleteWorkflow(r.workflow, cx), {
+      glyph: "trash", kind: "danger", small: true, disabled: Boolean(deletion && deletion.state !== "failed"),
+      hint: "Delete workflow and all of its runs, agents and generated notes"
+    });
     return v_flex().min_w(0).flex_none().rounded(10).border_1().border_color(["needs_input", "result_missing", "failed", "timing_out", "timeout"].includes(status) ? tint(t.border, t.blocked, 0.4) : t.border).bg(t.surface)
       .child(h_flex().items_start().min_w(0)
         .child(Button.new(`wf-run-${r.id}`).flex_1().min_w(0).p(12).gap(9).flex().items_start().rounded(9).text_color(t.foreground)
@@ -611,15 +615,16 @@ export default class Workflows extends View {
             .when(Boolean(r.paused && !r.cancelled && status !== "paused"), el => el.child(badge("paused")))
             .child(badge(status))))
         .child(div().pt(2).child(icon(expanded ? "chevron-down" : "chevron-right", 13).text_color(t.dim))))
-        .child(button(`delete-activity-${r.id}`, "", cx => this.deleteWorkflow(r.workflow, cx), {
-          glyph: "trash", kind: "danger", small: true, disabled: Boolean(deletion && deletion.state !== "failed"), hint: "Delete this workflow, its Activity entries, agents and generated notes"
-        }).mr(7).mt(9)))
+        .when(!expanded, el => el.child(deleteButton.mr(7).mt(9))))
       .when(expanded, el => el.child(v_flex().px(12).pb(12).gap(10)
         .child(h_flex().gap(5).items_center().text_color(t.dim).tooltip(r.folder)
           .child(icon("folder", 12)).child(div().min_w(0).truncate().text_size(10.5).child(r.folder)))
-        .when(!deletion && canPauseRun(r), el => el.child(r.paused
-          ? button(`resume-${r.id}`, "Resume run", cx => this.runner.setPaused(r.id, false, cx), { glyph: "play", small: true, hint: "Allow ready steps to start" })
-          : button(`pause-${r.id}`, "Pause run", cx => this.runner.setPaused(r.id, true, cx), { glyph: "pause", small: true, hint: "Hold queued steps. Steps already started keep running." })))
+        .child(h_flex().min_w(0).items_center().flex_wrap().gap(6)
+          .when(!deletion && canPauseRun(r), el => el.child(r.paused
+            ? button(`resume-${r.id}`, "Resume run", cx => this.runner.setPaused(r.id, false, cx), { glyph: "play", small: true, hint: "Allow ready steps to start" })
+            : button(`pause-${r.id}`, "Pause run", cx => this.runner.setPaused(r.id, true, cx), { glyph: "pause", small: true, hint: "Hold queued steps. Steps already started keep running." })))
+          .when((active || r.cancelError) && !deletion, el => el.child(button(`cancel-${r.id}`, "Cancel run", cx => this.runner.cancel(r.id, cx), { glyph: "stop", small: true, kind: "danger" })))
+          .child(deleteButton.ml_auto()))
         .when(Boolean(r.cancelError), el => el.child(div().p(8).rounded(7).bg(tint(t.surface, t.blocked, 0.08)).text_color(t.blocked).text_size(11).child(r.cancelError)))
         .children(ordered(r.steps).map((s, i) => {
           const attention = ["needs_input", "result_missing", "failed", "timing_out", "timeout"].includes(s.status);
@@ -663,12 +668,7 @@ export default class Workflows extends View {
                 .child(button(`copy-handoff-${r.id}-${s.id}`, "", cx => cx.write_to_clipboard(s.handoff.text), { small: true, kind: "ghost", glyph: "copy", hint: "Copy step handoff" })))
               .child(this.reportBody(`wf-handoff-content-${r.id}-${s.id}`, s.handoff.text))
               .when(Boolean(s.handoff.errors?.length), el => el.child(hint(s.handoff.errors.join("\n"))))));
-        }))
-        .when((active || r.cancelError) && !deletion, el => el.child(button(`cancel-${r.id}`, "Cancel run", cx => this.runner.cancel(r.id, cx), { glyph: "stop", small: true, kind: "danger" }).w_full().mt(2)))
-        .child(button(`delete-workflow-run-${r.id}`, "", cx => this.deleteWorkflow(r.workflow, cx), {
-          glyph: "trash", kind: "danger", small: true, disabled: Boolean(deletion && deletion.state !== "failed"), hint: "Deletes the workflow, every run, its agents and generated notes"
-        }).self_start())
-        .child(hint("Removes all runs, agents and generated notes for this workflow."))));
+        }))));
   }
   runs() {
     const t = workflowTheme(), active = spaces().find(s => s.active);
