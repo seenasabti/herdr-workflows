@@ -13,7 +13,11 @@ Tested with Herdr Desktop **0.1.16** and its matching Core. Install your preferr
 
 Copy all folders in `mods/` and both files in `layouts/` into the matching directories under `~/.config/herdr-app/` (or your `HERDR_APP_HOME`). Review existing files before replacing them.
 
-The included layout uses the separate `over9k-usage` mod. Install it or remove that block from your copy of the layout.
+The included layout uses the separate `over9k-usage` mod. Install it, or install the layout without it:
+
+```sh
+node scripts/layout-without-usage.mjs > "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/layouts/herdr-workflows.json"
+```
 
 Then validate and select the layout:
 
@@ -74,7 +78,7 @@ Reports live in Herdr’s application data, outside your project. Deleting a wor
 
 ## Create workflows with an agent
 
-The included `herdr-workflows` skill turns a feature description into a saved workflow. Install it by copying `skills/herdr-workflows/` into `~/.codex/skills/` (or `$CODEX_HOME/skills/`). It uses Python 3.9+ and the local `herdr-app` CLI. Keep the `herdr-workflows` layout selected.
+The included `herdr-workflows` skill turns a feature description into a saved workflow. To install it, copy `skills/herdr-workflows/` into your agent's skills folder: `~/.codex/skills/` (or `$CODEX_HOME/skills/`) for Codex, or `~/.claude/skills/` for Claude Code. In Codex, invoke it as `$herdr-workflows`; in Claude Code, as `/herdr-workflows`. It uses Python 3.9+ and the local `herdr-app` CLI. Keep the `herdr-workflows` layout selected.
 
 For example: **“Use $herdr-workflows to create a workflow for adding Markdown export, including empty-note handling and tests.”** The agent inspects the relevant project, writes the steps and dependencies, selects a supported model, speed and reasoning effort for each step, then submits them through the skill's helper. Selection follows task complexity, latency needs and user budget/preferences, with unsupported settings explained. The saved definition appears in **Library**, ready to inspect and run. Creation preserves your current draft and does not launch agents.
 
@@ -86,7 +90,7 @@ Request and receipt files contain the submitted definition and stay under `data/
 
 ## Development
 
-No npm dependencies. Run the JavaScript and helper tests with Node.js 22 or newer and Python 3.9 or newer:
+No npm dependencies. Run the JavaScript and helper tests with Node.js 22.15 or newer and Python 3.9 or newer:
 
 ```sh
 npm test

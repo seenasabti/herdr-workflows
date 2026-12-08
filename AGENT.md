@@ -9,7 +9,7 @@ This repository provides a native Herdr Desktop panel for editing and running ag
 | Workflow editor and Activity | `mods/herdr-workflows/main.js` holds the panel's state, editing actions and layout. In the same directory, `commands.js` maps every command to its action, `graph-panel.js`, `settings-view.js`, `activity-view.js` and `library-view.js` render the panel's sections, `ui.js` holds shared controls, `node-view.js` renders the graph and `diagram.js` computes its geometry. |
 | Workflow execution | `graph.js` validates dependencies and determines which steps are ready. `status.js` defines every step status and what it means for scheduling. `runner.js` holds run state, ownership and the tick loop. Its other methods live with their work: `delivery.js` opens tabs and sends prompts, `capture.js` saves results, `timeouts.js` enforces time limits, `shutdown.js` stops agents and `deletion.js` deletes workflows. `core.js` wraps the `hc` CLI, `discovery.js` finds installed agents and `execution.js` handles model capabilities and launch settings. These files live in `mods/herdr-workflows/`. |
 | Prompts, results and recovery | In the primary mod, `task-context.js` builds the step instructions, `context.js` assembles upstream handoffs, `result-file.js` implements the result-file protocol and `checkpoint.js` handles timeout handoffs. |
-| Desktop layout | `layouts/herdr-workflows.json` connects the main panel to the tabs, agents and pane mods under `mods/herdr-workflows-*/`. For docking changes, check both `herdr-workflows/hosting.js` and `herdr-workflows-tabs/workflow-panel.js` under `mods/`. When changing agent colors, keep the three companion mods’ `colors.js` implementations in sync. |
+| Desktop layout | `layouts/herdr-workflows.json` connects the main panel to the tabs, agents and pane mods under `mods/herdr-workflows-*/`. For docking changes, check both `herdr-workflows/hosting.js` and `herdr-workflows-tabs/workflow-panel.js` under `mods/`. Each companion mod keeps its own copy of `colors.js`: edit `herdr-workflows-agents/colors.js`, then run `npm run sync:colors`. The companion mods are clones of Herdr's built-in tabs, agents and pane mods; after a Herdr upgrade, `npm run upstream-diff` shows what to port. |
 | Workflow creation | The helper in `skills/herdr-workflows/scripts/create_workflow.py` submits requests. The primary mod’s `creation.js` validates and accepts them. Keep changes to the input format aligned with the [workflow input contract](skills/herdr-workflows/references/workflow-input.md). |
 
 ## Behavior to preserve
@@ -23,10 +23,10 @@ This repository provides a native Herdr Desktop panel for editing and running ag
 
 ## Verification
 
-Run commands from the repository root. Use a Node.js 22+ release with `node:module.registerHooks` and Python 3.9+.
+Run commands from the repository root. Use Node.js 22.15 or later, for `node:module.registerHooks`, and Python 3.9+.
 
 - `npm test` runs the JavaScript suite followed by the Python helper tests. The JavaScript tests use Herdr and GPUI stubs, so the unit suite can run with Desktop closed.
-- For a focused check, use `node --test tests/runner.test.js` or `python3 -m unittest discover -s tests -p 'skill_helper_test.py'`.
+- For a focused check, use `node --import ./tests/setup.js --test tests/runner.test.js` or `python3 -m unittest discover -s tests -p 'skill_helper_test.py'`. `tests/setup.js` resolves `herdr`, `gpui-kit` and `gpui-base` to the test stubs.
 - For changes to Core transport or prompt delivery, `npm run test:core` exercises real terminals with simulated agents. It requires a running local Herdr Core and the `hc` CLI.
 - For native layout or mod changes, see the [README install section](README.md#install) for the per-mod `herdr-app check` commands and layout setup.
 

@@ -36,9 +36,6 @@ export default class Tabs extends View {
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
-    let renamed = false;
-    for (const id of Object.keys(this.panels)) if (this.panels[id] === "workflows") { this.panels[id] = "herdr-workflows"; renamed = true; }
-    if (renamed) localStorage.setItem("panels", JSON.stringify(this.panels));
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
   }
 
