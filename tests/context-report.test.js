@@ -30,6 +30,7 @@ test('tool output is grouped by the kind of reading that produced it', () => {
   assert.equal(category('Bash', { command: 'git diff 172027b..HEAD' }), 'git');
   assert.equal(category('Read', { file_path: '/home/.config/herdr-app/data/herdr-workflows/run/plan/attempt-1-result.md' }), 'workflow results');
   assert.equal(category('Read', { file_path: '/home/.claude/projects/-work-app/session.jsonl' }), 'own transcript');
+  assert.equal(category('Read', { file_path: '/home/.claude/projects/-work-app/abc/tool-results/b1.txt' }), 'oversized output');
   assert.equal(category('Agent', { prompt: 'Map the send path' }), 'subagent replies');
 });
 

@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Button, Popover, Input, Textarea, TextareaState } from "gpui-base";
-import { MAX_STEP_TIMEOUT_MINUTES, ordered, dependents } from "./graph.js";
+import { MAX_STEP_TIMEOUT_MINUTES, BRIEF_LIMIT, ordered, dependents } from "./graph.js";
 import { executionOptions, normalizeSpeed } from "./execution.js";
 import { workflowTheme, icon, tint, button, label, hint } from "./ui.js";
 import { CONTEXT_OPTIONS, contextMode } from "./context.js";
@@ -13,7 +13,20 @@ export const settingsView = {
     return (multiline ? Textarea.new(this.inputs[key]).h(this.height < 650 ? 106 : 132) : Input.new(this.inputs[key]).h(key === "workflow" ? 36 : 34))
       .w_full().min_w(0).px(10).rounded(8).border_1().border_color(this.focusedField === key ? t.accent : t.input)
       .bg(t.background).text_color(t.foreground).text_size(key === "workflow" ? 14 : 12.5)
-      .accessibility_label({ workflow: "Workflow name", name: "Step name", prompt: "Step prompt", model: "Custom model ID", timeout: "Timeout in minutes" }[key]);
+      .accessibility_label({ workflow: "Workflow name", brief: "Workflow brief", name: "Step name", prompt: "Step prompt", model: "Custom model ID", timeout: "Timeout in minutes" }[key]);
+  },
+  // The brief is shared by every step, so it stays folded until needed.
+  briefEditor() {
+    const t = workflowTheme(), length = (this.w.brief ?? "").length;
+    const summary = length ? `${length.toLocaleString("en-US")} of ${BRIEF_LIMIT.toLocaleString("en-US")} characters` : "None";
+    return v_flex().gap(6)
+      .child(button("brief", "Brief for every step", () => { this.briefOpen = !this.briefOpen; }, { glyph: "prompt", kind: "ghost", small: true,
+        hint: "Facts every step receives before its own task" })
+        .w_full().justify_start().px(0)
+        .child(div().flex_1()).child(div().text_size(10).text_color(length > BRIEF_LIMIT ? t.blocked : t.dim).child(summary))
+        .child(icon(this.briefOpen ? "chevron-down" : "chevron-right", 13).text_color(t.muted)))
+      .when(Boolean(this.briefOpen), el => el.child(this.field("brief", true))
+        .child(hint("Herdr adds this to every step's task. Keep each step's own prompt to its scope, decisions, starting files and checks.")));
   },
   normalizeExecution(s) {
     const agent = this.agents.find(a => a.key === s.agent);

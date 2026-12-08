@@ -42,6 +42,10 @@ test('editable incomplete drafts remain safe to render and validate', () => {
   assert.equal(imported.steps[0].agent, '');
   assert.ok(validate(imported).length > 0);
   assert.deepEqual(normalizeWorkflowImport({ name: '', steps: [] }, 'new-id'), { id: 'new-id', name: '', steps: [] });
+  assert.equal(normalizeWorkflowImport({ name: '', brief: 'Shared facts', steps: [] }, 'new-id').brief, 'Shared facts');
+  assert.equal(Object.hasOwn(normalizeWorkflowImport({ name: '', brief: '', steps: [] }, 'new-id'), 'brief'), false);
+  assert.throws(() => normalizeWorkflowImport({ name: '', brief: 7, steps: [] }, 'new-id'), /brief must be text/);
+  assert.ok(validate({ ...imported, brief: 'a'.repeat(4001) }).some(e => /brief within 4,000/.test(e)));
 });
 
 test('keeps definition settings while excluding runtime fields and unknown data', () => {

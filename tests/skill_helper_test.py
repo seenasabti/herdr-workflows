@@ -91,6 +91,28 @@ class SkillHelperTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             helper.request_envelope({**self.workflow, "steps": [{"prompt": "😀" * 100000}]}, "one")
 
+    def test_a_brief_is_accepted_and_bounded(self):
+        envelope = helper.request_envelope({**self.workflow, "brief": "Branch release/2."}, "one")
+        self.assertEqual(envelope["workflow"]["brief"], "Branch release/2.")
+        for brief in ["a" * 4001, ["facts"]]:
+            with self.assertRaises(ValueError):
+                helper.request_envelope({**self.workflow, "brief": brief}, "one")
+
+    def test_advice_flags_long_prompts_repeated_background_and_whole_document_reads(self):
+        shared = "Project: Meadow. " + "Shared background every step repeats. " * 8
+        steps = [{"id": f"s{i}", "prompt": f"TL;DR: Step {i}.\n\n{shared}\n\nDo part {i}."} for i in range(3)]
+        steps[0]["prompt"] += " Read docs/plan.md first, especially section 4."
+        steps[2]["prompt"] += " Read `docs/plan.md` in full."
+        steps[1]["prompt"] += "x" * 6000
+        notes = helper.advice({"name": "W", "brief": "b" * 2600, "steps": steps})
+        self.assertEqual(len(notes), 4)
+        self.assertIn("The brief is 2,600 characters", notes[0])
+        self.assertIn("Prompts over 6,000 characters: s1 (6,", notes[1])
+        self.assertIn("Steps s0, s2 are told to read docs/plan.md", notes[2])
+        self.assertIn(f"About {len(shared.strip()):,} characters of text repeat in three or more prompts (s0, s1, s2)", notes[3])
+        self.assertEqual(helper.advice(self.workflow), [])
+        self.assertEqual(helper.advice({"name": "W", "steps": [{"prompt": "Read docs/plan.md §4 and §7 only."}]}), [])
+
     def test_json_boolean_cannot_impersonate_an_existing_numeric_setting(self):
         envelope = helper.request_envelope(self.workflow, "one")
         envelope["workflow"]["steps"][0]["timeout"] = 1

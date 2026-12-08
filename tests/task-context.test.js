@@ -33,6 +33,16 @@ test('a join names its direct prerequisites and consumers without leaking siblin
   assert.doesNotMatch(prompt, /Title discovery|Title unrelated/);
 });
 
+test('every step gets the reading guidance, and the workflow brief just before its task', () => {
+  const own = step('build'), run = { name: 'Release', steps: [own], brief: 'BRIEF: branch release/2, base 172027b; test with npm test.' };
+  const prompt = withTaskContext(run, own, own.prompt);
+  assert.match(prompt, /## Reading within your context/);
+  assert.match(prompt, /Search before reading/);
+  assert.match(prompt, /by the sections your task names/);
+  assert.ok(prompt.endsWith('## Workflow brief\n\nEvery step of this workflow receives this brief.\n\n' + run.brief + '\n\n## Your task\n\nTASK_build'));
+  assert.doesNotMatch(withTaskContext({ ...run, brief: undefined }, own, own.prompt), /## Workflow brief/);
+});
+
 test('context Off and Files only are explained without injecting any saved summaries', () => {
   const parent = { ...step('a'), handoff: { summary: 'DO_NOT_INJECT_THIS' } };
   for (const mode of ['off', 'files']) {
@@ -69,7 +79,7 @@ test('metadata stays bounded for a 50-step join and escapes embedded line breaks
 });
 
 test('runner submits the packet from the frozen run to each fresh terminal and stores exactly what was sent', async () => {
-  const calls = [], definition = { id: 'task-packet', name: 'Original workflow', steps: [step('a'), step('b', ['a'], 'off')] };
+  const calls = [], definition = { id: 'task-packet', name: 'Original workflow', brief: '  Shared facts for every step.\n', steps: [step('a'), step('b', ['a'], 'off')] };
   const outputs = new Map();
   const result = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
   reset(async (cmd, args) => {
@@ -87,7 +97,7 @@ test('runner submits the packet from the frozen run to each fresh terminal and s
     assert.fail('Unexpected command: ' + cmd + ' ' + args.join(' '));
   });
   const runner = new Runner(), run = runner.start(definition, [{ key: 'codex', installed: true, run: ['codex'] }]);
-  definition.name = 'Edited afterwards'; definition.steps[0].name = 'Changed title';
+  definition.name = 'Edited afterwards'; definition.brief = 'Edited brief'; definition.steps[0].name = 'Changed title';
   const pending = [], cx = { notify() {}, spawn(fn) { pending.push(fn(cx)); } };
   for (let i = 0; i < 2; i++) {
     runner.tick(cx);
@@ -102,7 +112,8 @@ test('runner submits the packet from the frozen run to each fresh terminal and s
     assert.match(sends[i].at(-1), /may spawn subagents/);
     assert.match(sends[i].at(-1), /Only you publish the workflow handoff/);
     assert.match(sends[i].at(-1), /Workflow: "Original workflow"/);
-    assert.doesNotMatch(sends[i].at(-1), /Edited afterwards|Changed title/);
+    assert.match(sends[i].at(-1), /## Workflow brief\n\n.*\n\nShared facts for every step\.\n\n## Your task/);
+    assert.doesNotMatch(sends[i].at(-1), /Edited afterwards|Edited brief|Changed title/);
     assert.ok(sends[i].at(-1).includes(final.steps[i].prompt));
   }
   assert.match(sends[1].at(-1), /Direct prerequisite steps: "a" \("Title a"\)/);

@@ -23,11 +23,49 @@ def same_json(left, right):
     return left == right
 
 
+BRIEF_LIMIT = 4000
+BRIEF_ADVICE = 2500
+PROMPT_ADVICE = 6000
+WHOLE_DOCUMENT = re.compile(r"\bread\s+[`'\"]?([\w./-]+\.(?:md|mdx|markdown|txt))[`'\"]?\s*(?:first|in full|completely|end to end|fully)", re.I)
+
+
+def advice(workflow):
+    """Ways to keep each step's starting context small. Advice never blocks a request."""
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("steps"), list):
+        return []
+    notes = []
+    brief = workflow.get("brief")
+    if isinstance(brief, str) and len(brief) > BRIEF_ADVICE:
+        notes.append(f"The brief is {len(brief):,} characters and every step receives it. Keep it to facts every step needs, under {BRIEF_ADVICE:,} characters.")
+    prompts = [(str(step.get("id")), step["prompt"]) for step in workflow["steps"] if isinstance(step, dict) and isinstance(step.get("prompt"), str)]
+    long = [f"{step_id} ({len(prompt):,})" for step_id, prompt in prompts if len(prompt) > PROMPT_ADVICE]
+    if long:
+        notes.append(f"Prompts over {PROMPT_ADVICE:,} characters: {', '.join(long)}. Move background every step needs to the brief, and give each step its own decisions and starting files rather than the whole plan.")
+    documents = {}
+    for step_id, prompt in prompts:
+        for document in {match.group(1) for match in WHOLE_DOCUMENT.finditer(prompt)}:
+            documents.setdefault(document, []).append(step_id)
+    for document, ids in documents.items():
+        notes.append(f"{'Step' if len(ids) == 1 else 'Steps'} {', '.join(ids)} {'is' if len(ids) == 1 else 'are'} told to read {document} first or in full. Name the sections each step needs instead.")
+    # Long lines that several prompts share are background to state once.
+    seen = {}
+    for step_id, prompt in prompts:
+        for line in {line.strip() for line in prompt.splitlines() if len(line.strip()) >= 120}:
+            seen.setdefault(line, set()).add(step_id)
+    repeated = [line for line, ids in seen.items() if len(ids) >= 3]
+    if repeated:
+        ids = sorted(set().union(*(seen[line] for line in repeated)), key=[step_id for step_id, _ in prompts].index)
+        notes.append(f"About {sum(map(len, repeated)):,} characters of text repeat in three or more prompts ({', '.join(ids)}). State it once in the brief.")
+    return notes
+
+
 def request_envelope(workflow, request_id):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", request_id) or request_id in {"constructor", "prototype", "__proto__"}:
         raise ValueError("Invalid request ID; use 1–48 lowercase letters, digits, underscores or hyphens.")
-    if not isinstance(workflow, dict) or set(workflow) != {"name", "steps"}:
-        raise ValueError("Workflow must contain exactly name and steps; the mod assigns its ID.")
+    if not isinstance(workflow, dict) or not {"name", "steps"} <= set(workflow) <= {"name", "brief", "steps"}:
+        raise ValueError("Workflow must contain name and steps, and may contain brief; the mod assigns its ID.")
+    if "brief" in workflow and (not isinstance(workflow["brief"], str) or len(workflow["brief"]) > BRIEF_LIMIT):
+        raise ValueError(f"The brief must be text of at most {BRIEF_LIMIT} characters.")
     if not isinstance(workflow["name"], str) or not workflow["name"].strip() or len(workflow["name"]) > 160:
         raise ValueError("Provide a workflow name of 1–160 characters.")
     if not isinstance(workflow["steps"], list) or not 1 <= len(workflow["steps"]) <= 50:
@@ -115,7 +153,7 @@ def main():
     parser.add_argument("--request-id", default=uuid.uuid4().hex, help="Reuse this ID after a timeout.")
     parser.add_argument("--app-home", type=Path, default=Path(os.environ.get("HERDR_APP_HOME", str(Path.home() / ".config/herdr-app"))))
     parser.add_argument("--timeout", type=float, default=20, help="Receipt wait in seconds, 1–60.")
-    parser.add_argument("--dry-run", action="store_true", help="Print the request without writing files or contacting Herdr.")
+    parser.add_argument("--dry-run", action="store_true", help="Print the request and any advice without writing files or contacting Herdr.")
     args = parser.parse_args()
     try:
         if not 1 <= args.timeout <= 60:
@@ -128,7 +166,8 @@ def main():
             result = request_envelope(workflow, args.request_id)
         else:
             result = submit(workflow, args.request_id, args.app_home.expanduser().resolve(), args.timeout)
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        notes = advice(workflow)
+        print(json.dumps({**result, "advice": notes} if notes else result, ensure_ascii=False, indent=2))
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired, TimeoutError) as error:
         print(json.dumps({"status": "error", "requestId": args.request_id, "message": str(error)}, ensure_ascii=False), file=sys.stderr)

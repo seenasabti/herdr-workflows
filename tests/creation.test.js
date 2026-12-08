@@ -93,13 +93,20 @@ test('bad JSON, mismatched envelopes, unsupported versions and unsafe IDs are re
   assert.equal((await consumeCreationRequest('request-1', 'large')).error.code, 'INVALID_REQUEST');
 });
 
+test('a workflow brief is saved with the definition', () => {
+  const request = input(); request.workflow.brief = 'Branch release/2. Test with npm test.';
+  assert.equal(normalizeCreationRequest('request-1', request).brief, 'Branch release/2. Test with npm test.');
+  assert.equal(Object.hasOwn(normalizeCreationRequest('request-1', input()), 'brief'), false);
+});
+
 test('invalid graphs, incomplete steps and oversized definitions are rejected before saving', () => {
   const mutations = [
     r => { r.workflow.steps = []; }, r => { r.workflow.steps = Array.from({ length: 51 }, () => r.workflow.steps[0]); },
     r => { r.workflow.steps[0].upstream = ['review']; }, r => { r.workflow.steps[0].prompt = ''; },
     r => { r.workflow.steps[0].prompt = 'a'.repeat(16001); }, r => { r.workflow.steps[0].argv = ['shell']; },
     r => { r.workflow.steps[0].timeout = 0; }, r => { r.workflow.steps[0].agent = ' '; },
-    r => { r.workflow.steps[0].upstream = ['missing']; }, r => { r.workflow.steps[1].id = 'build'; }
+    r => { r.workflow.steps[0].upstream = ['missing']; }, r => { r.workflow.steps[1].id = 'build'; },
+    r => { r.workflow.brief = 'a'.repeat(4001); }, r => { r.workflow.brief = ['facts']; }, r => { r.workflow.id = 'chosen'; }
   ];
   for (const mutate of mutations) { const request = input(); mutate(request); assert.throws(() => normalizeCreationRequest('request-1', request)); }
 });

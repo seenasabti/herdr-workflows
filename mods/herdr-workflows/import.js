@@ -10,6 +10,7 @@ const invalid = detail => { throw new Error(`Invalid workflow JSON: ${detail}`);
 export function normalizeWorkflowImport(value, fallbackId) {
   if (!record(value)) invalid("expected a workflow object.");
   if (typeof value.name !== "string") invalid("workflow name must be text.");
+  if (value.brief !== undefined && typeof value.brief !== "string") invalid("workflow brief must be text.");
   if (!Array.isArray(value.steps)) invalid("steps must be an array.");
   const id = value.id === undefined ? fallbackId : value.id;
   if (!idValid(id)) invalid("workflow ID must contain only letters, numbers, underscores or hyphens.");
@@ -56,5 +57,5 @@ export function normalizeWorkflowImport(value, fallbackId) {
     if (!count) ready.push(child);
   }
   if (ready.length !== steps.length) invalid("connections contain a cycle.");
-  return { id, name: value.name, steps };
+  return { id, name: value.name, ...(value.brief ? { brief: value.brief } : {}), steps };
 }

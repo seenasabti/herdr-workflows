@@ -228,9 +228,9 @@ test('missing, invalid or stale notes fall back to the result path and a long no
     assert.ok(prompt.includes(location.path)); assert.match(prompt, /No targeted note/);
     assert.doesNotMatch(prompt, /General report body|wrong recipient|stale text/);
   }
-  files.set(location.path, frame(location, 'General report body') + '\n' + marker + ' ' + JSON.stringify({ review: 'x'.repeat(2000) }));
+  files.set(location.path, frame(location, 'General report body') + '\n' + marker + ' ' + JSON.stringify({ review: 'x'.repeat(5000) }));
   step.handoff = await collectStepHandoff(run, step);
-  assert.equal(step.handoff.recipientNotes.review.length, 1800);
+  assert.equal(step.handoff.recipientNotes.review.length, 4000);
   assert.match(withUpstreamContext(run, child, 'Review'), /truncated/);
 });
 

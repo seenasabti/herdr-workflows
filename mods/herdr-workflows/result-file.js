@@ -2,7 +2,9 @@ import { exec, readTextFile } from "herdr";
 import { artifactPath, stepDirectory, storeFor, withArtifactWrite } from "./artifacts.js";
 import { claudeSettingsArgs } from "./execution.js";
 
-export const RECIPIENT_NOTE_LIMIT = 1800;
+// A note can carry a consumer's decisions and starting files, so it can
+// stand in for that consumer's share of a long plan.
+export const RECIPIENT_NOTE_LIMIT = 4000;
 // Each attempt and phase gets its own tag. The prompt describes the prefix and
 // tag separately, so the instruction itself never contains a delimiter line.
 export function handoffTag(run, step, phase) {

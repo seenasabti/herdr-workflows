@@ -33,12 +33,15 @@ export default class Workflows extends View {
     this.selected = this.w.steps[0]?.id;
     this.handle = cx.focus_handle();
     this.inputs = {};
-    for (const key of ["workflow", "name", "model", "timeout", "prompt"]) {
-      const input = key === "prompt" ? TextareaState.new({ rows: 6, placeholder: "Start with a TL;DR: line, then describe the task." }) : InputState.new();
+    for (const key of ["workflow", "brief", "name", "model", "timeout", "prompt"]) {
+      const input = key === "prompt" ? TextareaState.new({ rows: 6, placeholder: "Start with a TL;DR: line, then describe the task." })
+        : key === "brief" ? TextareaState.new({ rows: 5, placeholder: "Facts every step needs: the outcome, branch, commands, shared rules and where the plan lives." })
+          : InputState.new();
       input.on("change", (_e, cx) => {
         if (this.loading) return;
         const s = this.w.steps.find(s => s.id === this.selected);
         if (key === "workflow") this.w.name = input.value();
+        else if (key === "brief") { if (input.value()) this.w.brief = input.value(); else delete this.w.brief; }
         else if (s) s[key] = key === "timeout" ? Number(input.value()) : input.value();
         if (key === "model" && s) this.normalizeExecution(s);
         this.draft(); cx.notify();
@@ -80,6 +83,7 @@ export default class Workflows extends View {
     this.editingRequest = null;
     const s = this.w.steps.find(s => s.id === this.selected);
     this.inputs.workflow.set_value(this.w.name);
+    this.inputs.brief.set_value(this.w.brief ?? "");
     for (const key of ["name", "prompt", "model", "timeout"]) this.inputs[key].set_value(String(s?.[key] ?? ""));
     this.loading = false;
   }
@@ -334,7 +338,8 @@ export default class Workflows extends View {
             glyph: "trash", small: true, kind: "danger", disabled: Boolean(deletion && deletion.state !== "failed"),
             hint: "Delete this workflow, all its runs, agents and generated notes"
           })))
-        .child(this.field("workflow"))))
+        .child(this.field("workflow"))
+        .child(this.briefEditor())))
       .when(this.mode === "edit" && this.w.steps.length > 0, el => el.child(this.builder(serious, all, latest, cx)))
       .when(this.mode === "edit" && !this.w.steps.length, el => el.child(this.empty()))
       .when(this.mode === "runs", el => el.child(this.details(serious, all, cx)))

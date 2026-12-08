@@ -2,6 +2,8 @@ import { applyExecutionArgs, executionOptions, normalizeSpeed } from "./executio
 import { dependencyMode, dependencyRequest, requestError, setDependencyRequest, setUpstream } from "./dependencies.js";
 import { statusIs, UNFINISHED } from "./status.js";
 export const MAX_STEP_TIMEOUT_MINUTES = 360;
+// The workflow brief reaches every step, so it stays short.
+export const BRIEF_LIMIT = 4000;
 export const copy = x => JSON.parse(JSON.stringify(x));
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 export function hasUnfinishedRun(runs, workflow, space, exceptId) {
@@ -93,6 +95,7 @@ export function restoreRemovedStep(steps, removed) {
 export function validate(w, agents) {
   const errors = [], ids = new Set(w.steps.map(s => s.id));
   if (!w.name.trim()) errors.push("Give this workflow a name.");
+  if ((w.brief ?? "").length > BRIEF_LIMIT) errors.push(`Keep the workflow brief within ${BRIEF_LIMIT.toLocaleString("en-US")} characters.`);
   if (!w.steps.length) errors.push("Add at least one step.");
   if (ids.size !== w.steps.length) errors.push("Duplicate step IDs: duplicate this workflow to repair it.");
   for (const s of w.steps) {

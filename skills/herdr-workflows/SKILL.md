@@ -13,7 +13,22 @@ An explicit instruction such as “then run the saved workflow now” authorizes
 
 Read [references/workflow-input.md](references/workflow-input.md) for execution context, the definition schema, submission contract and examples. Inspect the target project's instructions and relevant code enough to write useful prompts. Preserve the user's outcome, task type and chosen agents/models. Include implementation steps when the requested outcome calls for them. Ask only about missing information that materially changes the workflow.
 
-Each step runs in a fresh agent session, without the creator's conversation. Start each prompt with a standalone `TL;DR:` line. In one sentence of up to 180 characters, say what this step will do and what it will produce or verify. Herdr shows that line on node hover and in the Activity step preview. Put the full instructions in the next paragraph. Every prompt must identify the project and overall outcome, assign that step's exact scope, and supply the requirements, boundaries, expected output and concrete checks it needs. Name relevant files when known. References to "the request" or "the earlier plan" are insufficient unless that input is explicitly supplied or assigned as an accessible artifact. Describe the project task, not an invocation of this creation skill or instructions to create, run or schedule the other steps; Herdr handles orchestration.
+## The brief and step prompts
+
+Each step runs in a fresh agent session, without the creator's conversation. Its CLI fills part of the context window before the task arrives, and everything the step reads afterwards competes for the rest. When the window fills, the session compacts and loses detail, which costs quality. Give each step what it needs to be correct, in the form that costs least to use.
+
+Write the background every step needs once, in the workflow's `brief`. Herdr adds it to each step's task. Keep it under about 2,000 characters; the limit is 4,000. Include the project and overall outcome, the branch and base revision, the commands to build and test, shared rules and locks, and where an authoritative plan or spec lives. Leave out anything only some steps need.
+
+Start each step prompt with a standalone `TL;DR:` line. In one sentence of up to 180 characters, say what this step will do and what it will produce or verify. Herdr shows that line on node hover and in the Activity step preview. Put the full instructions in the next paragraph, aiming for under 3,000 characters. Assign the step's exact scope and supply:
+
+- the decisions that bind it, stated in the prompt rather than by reference;
+- where to start: files, symbols and, when known, line anchors;
+- its boundaries: the files it owns and what it must not change;
+- its concrete checks, and what it hands to which consumers.
+
+References to "the request" or "the earlier plan" are insufficient unless that input is explicitly supplied or assigned as an accessible artifact. Describe the project task, not an invocation of this creation skill or instructions to create, run or schedule the other steps; Herdr handles orchestration.
+
+Point to long documents by section. "Read §4 and §7 of docs/plan.md" lets a step find what it needs. "Read docs/plan.md first" spends a large share of its context on parts it won't use, and spends it again after each compaction. When a planning step writes a document that many steps consume, have it give each consumer a short section of its own with the decisions and starting files that consumer needs. Herdr already tells every step to search before reading, read documents by section and keep command output short; prompts need not repeat that.
 
 Build the graph around the inputs each step needs. Independent audits can start together. If they share a prerequisite, make both its children. Connect synthesis to every producer whose evidence it needs. Herdr can run up to four ready steps per run, with saved order breaking ties. Each step shares the selected worktree and receives automatic context only from direct parents.
 
@@ -21,7 +36,7 @@ Give concurrent edits disjoint file ownership. Add a dependency when steps may c
 
 ## Sizing steps and handoffs
 
-Favor several smaller steps so each fresh agent can focus on one outcome. Choose the count to fit the work. Look for places where the next piece of work needs different files or evidence, or can start from a concrete result. For example, a reproducible failure gives the agent fixing a bug a precise starting point. Keep a change and its focused check together when they use the same context.
+Favor several smaller steps so each fresh agent can focus on one outcome. Choose the count to fit the work. Size steps by what they must read as well as by outcome: a step that needs a wide survey of the code, a long document and long test output will compact before it finishes. Split it where the reading divides, such as by area or package, and pass compact findings forward. Planning across several areas works better as parallel area audits that feed a synthesis step than as one long session. Look for places where the next piece of work needs different files or evidence, or can start from a concrete result. For example, a reproducible failure gives the agent fixing a bug a precise starting point. Keep a change and its focused check together when they use the same context.
 
 Before saving, skim the step TL;DRs. If one step still carries most of the work, look for a useful handoff inside it. Name the output and its acceptance check. Identify the steps that will use that output, even when they appear later on a different branch.
 
@@ -38,6 +53,7 @@ Each step agent may spawn subagents when they would help, within its permissions
 Design handoffs from the receiving step’s point of view. For each proposed parent, identify what the receiver will do with its output. Record that choice in the saved definition.
 
 - **Specific evidence.** Put the producer’s ID in the receiver’s `upstream` list and its question in `upstreamRequests`. Ask for the facts that will change the receiver’s decision. An implementation step might ask an audit for reproduction steps and the failing assertion. A documentation step consuming the same audit might ask which behavior users will see.
+- **A map of the code.** When several steps work in code that a plan or audit step has already explored, have each one ask that step for the decisions binding it and the files and symbols to start from, with line anchors. Each note holds up to 4,000 characters. The consumers then start from that map instead of exploring the same code again.
 - **Ordering only.** Keep the parent in `upstream` and set its `upstreamRequests` entry to JSON `null`. For example, Release can wait for Build while asking Tests for the exact failures that would block release.
 - **Default context.** Omit the parent’s entry when the receiver’s `upstreamContext` already fits. Use `files` for observed paths, `off` for scheduling alone, or `summary_files` for a handoff based on the receiver’s task preview. Steps that share neither data nor an ordering requirement can run independently.
 
@@ -45,11 +61,14 @@ The runtime supplies result paths and handoff instructions. Each executor saves 
 
 Use stable short step IDs, an acyclic `upstream` graph and only the agent program keys the user can run. Select an appropriate model, speed and reasoning effort for every step using the target machine's installed capability catalog and the [execution selection guidance](references/workflow-input.md#execution-selection). Preserve explicit user choices and budget constraints. Write supported selections into each step's `model`, `modelMode`, `speed` and `reasoningEffort` fields; do not merely mention them in its prompt. Choose by the step's actual demands rather than leaving all steps on CLI defaults or assigning the most expensive settings uniformly. Leave a setting empty only when the user requested its configured default or the runtime cannot verify or pass an explicit choice; explain that fallback. Never invent model IDs, speed tiers, reasoning levels or CLI flags, or modify global CLI configuration.
 
-Write a JSON definition containing `name` and `steps` to a temporary file. Submit it with this skill's helper, resolving the helper relative to this `SKILL.md`:
+Write a JSON definition containing `name`, `brief` and `steps` to a temporary file. Check it with this skill's helper, resolving the helper relative to this `SKILL.md`, then submit it:
 
 ```sh
+python3 <skill-directory>/scripts/create_workflow.py --file /tmp/my-workflow.json --dry-run
 python3 <skill-directory>/scripts/create_workflow.py --file /tmp/my-workflow.json
 ```
+
+The dry run writes nothing. Its `advice` flags long prompts, a long brief, text repeated across prompts and instructions to read a whole document; revise the definition where the advice applies.
 
 The helper opens the Workflows panel in an already selected `herdr-workflows` layout, submits a unique request and waits for the mod's receipt. The workflow appears in Library; the current draft stays intact. If a different layout is selected, report the required layout switch rather than switching the user's entire workspace silently. Honor `HERDR_APP_HOME` or pass `--app-home` for a custom installation.
 

@@ -65,7 +65,7 @@ export class Runner {
       const agent = agents.find(a => a.key === s.agent);
       return { ...copy(s), upstreamContext: contextMode(s), argv: argvFor(agent, s.model, agent, s), status: "queued", attempt: 0 };
     });
-    const r = { id: uid(), workflow: w.id, name: w.name, space: space.id, spaceName: space.name, machine: space.machine, folder,
+    const r = { id: uid(), workflow: w.id, name: w.name, ...(w.brief?.trim() ? { brief: w.brief.trim() } : {}), space: space.id, spaceName: space.name, machine: space.machine, folder,
       created: Date.now(), updated: Date.now(), owner: this.owner, steps };
     r.artifactStore = newArtifactStore(); rememberArtifacts(r);
     this.save(r); this.renewLease(r.id, true); return r;

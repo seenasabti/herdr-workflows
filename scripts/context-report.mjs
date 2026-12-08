@@ -22,7 +22,9 @@ export function category(tool, input = {}) {
   const path = String(input.file_path ?? input.path ?? ''), command = String(input.command ?? '');
   const target = `${path} ${command}`;
   if (target.includes('/data/herdr-workflows/')) return 'workflow results';
-  if (target.includes('/.claude/projects/')) return 'own transcript';
+  // Claude Code saves a tool result too large for the context under its project
+  // folder; reading it back costs context again.
+  if (target.includes('/.claude/projects/')) return target.includes('/tool-results/') ? 'oversized output' : target.includes('/memory/') ? 'memory' : 'own transcript';
   if (tool === 'Agent' || tool === 'Task') return 'subagent replies';
   if (tool === 'Read') return DOC.test(path) ? 'docs' : 'source';
   if (tool === 'Grep' || tool === 'Glob') return 'source';

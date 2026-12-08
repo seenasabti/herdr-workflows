@@ -16,7 +16,7 @@ function setup(open = false) {
   const view = Object.assign(Object.create(Workflows.prototype), { w: structuredClone(draft), selected: draft.steps[0].id,
     library: open, mode: 'runs', width: 420, runner: new Runner(), graphState: new GraphState(),
     graphScroll: { scroll_to_item() {} }, detailsScroll: { scroll_to_item() {} },
-    inputs: Object.fromEntries(['workflow', 'name', 'prompt', 'model', 'timeout'].map(key => [key, { set_value() {} }])) });
+    inputs: Object.fromEntries(['workflow', 'brief', 'name', 'prompt', 'model', 'timeout'].map(key => [key, { set_value() {} }])) });
   return { view, draft, target, other };
 }
 function menuFor(view) { const menu = view.libraryMenu({ notify() {} }); menu.isOpen = () => view.library; return menu; }

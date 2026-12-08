@@ -28,7 +28,7 @@ export function normalizeCreationRequest(id, request) {
   validateRequestId(id);
   keys(request, ["schemaVersion", "requestId", "workflow"], "Request");
   if (request.schemaVersion !== 1 || request.requestId !== id) fail("INVALID_REQUEST", "Expected schemaVersion 1 and a matching requestId.");
-  keys(request.workflow, ["name", "steps"], "Workflow");
+  keys(request.workflow, ["name", "brief", "steps"], "Workflow");
   const input = request.workflow;
   if (typeof input.name !== "string" || input.name.length > 160 || !Array.isArray(input.steps) || input.steps.length < 1 || input.steps.length > 50) {
     fail("INVALID_WORKFLOW", "Provide a workflow name of at most 160 characters and 1–50 steps.");
