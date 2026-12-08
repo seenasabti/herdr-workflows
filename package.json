@@ -8,6 +8,7 @@
     "test:core": "node scripts/test-core-workflow.mjs",
     "sync:colors": "node scripts/sync-colors.mjs",
     "upstream-diff": "sh scripts/upstream-diff.sh",
-    "context-report": "node scripts/context-report.mjs"
+    "context-report": "node scripts/context-report.mjs",
+    "install:cursor-hook": "node scripts/install-cursor-hook.mjs"
   }
 }

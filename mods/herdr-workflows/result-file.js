@@ -63,7 +63,8 @@ mv -f -- "$2.tmp" "$2"`,
     // A launcher that passes a settings file gets the directory as --add-dir.
     if (args) return args;
   }
-  if (["codex", "claude"].includes(step.agent) || ["codex", "claude"].includes(launcher)) {
+  // Codex, Claude Code and Cursor each accept the result folder as an extra workspace root.
+  if (["codex", "claude", "cursor"].includes(step.agent) || ["codex", "claude", "cursor-agent"].includes(launcher)) {
     if (!step.argv.some((arg, i) => arg === "--add-dir=" + directory || arg === "--add-dir" && step.argv[i + 1] === directory)) {
       return [...step.argv, "--add-dir", directory];
     }

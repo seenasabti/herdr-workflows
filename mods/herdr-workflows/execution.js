@@ -42,6 +42,12 @@ export function executionOptions(agent, model = "") {
     const efforts = selected ? selected.reasoningLevels ?? [] : (agent.efforts ?? []).map(id => ({ id, name: effortName(id) }));
     return { speeds: [...defaults.speeds, ...(selected?.speeds ?? [])], efforts: [...defaults.efforts, ...efforts.map(o => ({ ...o, description: `claude --effort ${o.id}` }))] };
   }
+  if (agent?.executionKind === "cursor") {
+    const selected = model && (agent.models ?? []).find(m => m.id === model);
+    if (!selected) return defaults;
+    const fallback = selected.defaultReasoning ? `Cursor's default for this model: ${effortName(selected.defaultReasoning)}` : "Cursor's default for this model";
+    return { speeds: [...defaults.speeds, ...selected.speeds], efforts: [{ ...defaults.efforts[0], description: fallback }, ...selected.reasoningLevels] };
+  }
   if (agent?.executionKind !== "codex") return defaults;
   const models = agent.models ?? [];
   const selected = models.find(m => m.id === (model || agent.defaultModel));
@@ -71,6 +77,55 @@ export function claudeCatalogModels(data) {
     ] : [],
     defaultReasoning: m.runtime?.default_effort
   }));
+}
+
+// Cursor lists every variant as its own ID: `claude-opus-5-5-xhigh-fast -
+// Claude Opus 5.5 1M Extra High Fast`. Group the variants into one model with
+// its efforts and, when it has Fast variants, Standard and Fast speeds, and
+// keep the exact ID of each combination to launch.
+const CURSOR_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const CURSOR_VARIANT = /^(.+?)-(extra-high|none|minimal|low|medium|high|xhigh|max)(-thinking)?$/;
+const EFFORT_WORDS = /\s*\b(?:None|Minimal|Low|Medium|Extra High|High|Max)\b/g;
+const variantKey = (effort, fast) => `${effort}|${fast ? "fast" : ""}`;
+export function cursorModels(text) {
+  const groups = new Map();
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const match = line.match(/^\s*(\S+)\s+-\s+(.+?)\s*$/);
+    if (!match) continue;
+    // Cursor marks its default and the current model after the name, e.g. "Auto (default)".
+    const id = match[1], name = match[2].replace(/[\u200b-\u200f\u2060\ufeff]/g, "").replace(/\s*\((?:current|default)(?:,\s*(?:current|default))?\)$/, "").trim();
+    const fast = id.endsWith("-fast"), unsuffixed = fast ? id.slice(0, -5) : id;
+    const parts = unsuffixed.match(CURSOR_VARIANT);
+    const base = parts ? parts[1] + (parts[3] ?? "") : unsuffixed;
+    const effort = !parts ? "" : parts[2] === "extra-high" ? "xhigh" : parts[2];
+    if (!groups.has(base)) groups.set(base, []);
+    groups.get(base).push({ id, name, effort, fast });
+  }
+  return [...groups].map(([base, variants]) => {
+    const plain = variants.filter(v => !v.fast);
+    // Cursor names its default variant without an effort, as in "Claude Opus 5.5 1M".
+    const fallback = plain.find(v => !v.name.replace(/\s+Fast$/, "").match(EFFORT_WORDS))
+      ?? plain.find(v => !v.effort) ?? plain.find(v => v.effort === "medium") ?? plain[0] ?? variants[0];
+    const efforts = CURSOR_EFFORTS.filter(effort => variants.some(v => v.effort === effort));
+    return {
+      id: base, name: variants[0].name.replace(/\s+Fast$/, "").replace(EFFORT_WORDS, "").replace(/\s+/g, " ").trim(),
+      reasoningLevels: efforts.map(id => ({ id, name: effortName(id) })),
+      speeds: variants.some(v => v.fast) ? [
+        { id: "default", name: "Standard", description: "Cursor's standard variant" },
+        { id: "priority", name: "Fast", description: "Cursor's fast variant, at a higher cost" }
+      ] : [],
+      defaultReasoning: fallback.effort,
+      variants: Object.fromEntries(variants.map(v => [variantKey(v.effort, v.fast), v.id]))
+    };
+  });
+}
+// The listed ID for a step's Cursor model, effort and speed. A model outside
+// the list (Default or a custom ID) passes through; a missing combination is null.
+export function cursorModelId(agent, model, tuning = {}) {
+  const selected = model && (agent?.models ?? []).find(m => m.id === model);
+  if (!selected?.variants) return model;
+  const effort = tuning.reasoningEffort || selected.defaultReasoning;
+  return selected.variants[variantKey(effort, normalizeSpeed(tuning.speed || "") === "priority")] ?? null;
 }
 
 // Levels from `claude --help`: "--effort <level> ... (low, medium, high, xhigh, max)".
@@ -120,6 +175,7 @@ export function applyExecutionArgs(argv, tuning, agent, model) {
   if (agent?.executionKind === "codex" && subagentFeatures.includes(agent.subagentFeature) && !launcherSetsSubagents(argv)) {
     argv = [...argv, "--config", `features.${agent.subagentFeature}=true`];
   }
+  if (agent?.executionKind === "cursor") return cursorArgs(argv, tuning, agent, model);
   if (!speed && !effort) return argv;
   const options = executionOptions(agent, model);
   if (!options.speeds.some(o => o.id === speed)) throw new Error("This model or agent does not support the selected speed. Choose Default speed or another model.");
@@ -153,6 +209,27 @@ export function applyExecutionArgs(argv, tuning, agent, model) {
   }
   if (effort) set("model_reasoning_effort", effort);
   return result;
+}
+
+// Cursor takes effort and speed as part of the model ID, so a listed model is
+// always launched as the exact variant, even with Default effort and speed.
+// Herdr learns an agent's status only from the agent; Cursor reports it through
+// the hook that scripts/install-cursor-hook.mjs installs.
+export const CURSOR_HOOK_MISSING = "Cursor can’t tell Herdr when it’s ready or done until its status hook is installed: run `npm run install:cursor-hook` in the herdr-workflows checkout on this machine, then refresh agents.";
+
+// A step runs in a folder Cursor may not have opened before; --trust skips
+// its trust prompt, which would otherwise stop the step before its prompt.
+function cursorArgs(launch, tuning, agent, model) {
+  const argv = launch.includes("--trust") ? launch : [...launch, "--trust"];
+  const selected = model && (agent.models ?? []).find(m => m.id === model);
+  if (!selected) {
+    if (tuning?.speed || tuning?.reasoningEffort) throw new Error("Choose a listed Cursor model to set its speed or reasoning effort.");
+    return argv;
+  }
+  const id = cursorModelId(agent, model, tuning);
+  if (!id) throw new Error(`Cursor doesn't list ${selected.name} with this reasoning effort and speed. Choose another combination.`);
+  const index = argv.lastIndexOf("--model");
+  return index < 0 ? [...argv, "--model", id] : [...argv.slice(0, index + 1), id, ...argv.slice(index + 2)];
 }
 
 export const tuningSummary = s => [s.speed ? speedName(s.speed) : "", s.reasoningEffort ? `${effortName(s.reasoningEffort)} reasoning` : ""].filter(Boolean).join(" · ");

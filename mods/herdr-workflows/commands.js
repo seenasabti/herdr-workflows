@@ -88,7 +88,7 @@ const PREFIXED = {
   "run-saved:": (view, id, cx) => {
     const w = savedWorkflow(id);
     if (!w) throw new Error("Saved workflow not found.");
-    if (view.refreshing) throw new Error("Wait for agent discovery to finish.");
+    if (view.findingAgents()) throw new Error("Wait for agent discovery to finish.");
     view.runner.start(w, view.agents); view.runner.tick(cx); view.error = null;
   },
   "create:": async (view, request) => {

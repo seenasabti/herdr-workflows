@@ -36,3 +36,32 @@ test('discovery keeps Claude Code usable with no cached catalog', async () => {
   const [cap] = await discover(null);
   assert.equal(cap.executionKind, 'claude'); assert.deepEqual(cap.models, []); assert.deepEqual(cap.efforts, ['low', 'high']);
 });
+
+test('discovery reruns once its result is older than the allowed age, and a background refresh never blocks Run', async () => {
+  const { default: Workflows } = await import('../mods/herdr-workflows/main.js');
+  let refreshes = 0;
+  const view = Object.assign(Object.create(Workflows.prototype), { agents: [{ key: 'codex' }], refreshing: false, refresh() { refreshes++; } });
+  view.refreshIfStale(null, 60000);
+  assert.equal(refreshes, 1, 'never discovered');
+  view.discoveredAt = Date.now(); view.refreshIfStale(null, 60000);
+  assert.equal(refreshes, 1, 'still fresh');
+  view.discoveredAt = Date.now() - 61000; view.refreshIfStale(null, 60000);
+  assert.equal(refreshes, 2, 'stale');
+  view.refreshing = true; view.refreshIfStale(null, 0);
+  assert.equal(refreshes, 2, 'one discovery at a time');
+  assert.equal(view.findingAgents(), false, 'known agents stay usable while refreshing');
+  view.agents = [];
+  assert.equal(view.findingAgents(), true, 'a first discovery blocks Run');
+});
+
+test('a failed discovery waits for the next interval instead of retrying at once', async () => {
+  const { default: Workflows } = await import('../mods/herdr-workflows/main.js');
+  reset(async () => help(''));
+  setKnownAgents(null);
+  const view = Object.assign(Object.create(Workflows.prototype), { agents: [], refreshing: false });
+  const pending = [], cx = { notify() {}, spawn(fn) { pending.push(fn(cx)); } };
+  view.refresh(cx); await Promise.all(pending);
+  assert.ok(view.agentError);
+  assert.ok(Date.now() - view.discoveredAt < 1000);
+  assert.equal(view.refreshing, false);
+});

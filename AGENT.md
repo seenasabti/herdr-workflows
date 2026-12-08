@@ -10,6 +10,7 @@ This repository provides a native Herdr Desktop panel for editing and running ag
 | Workflow execution | `graph.js` validates dependencies and determines which steps are ready. `status.js` defines every step status and what it means for scheduling. `runner.js` holds run state, ownership and the tick loop. Its other methods live with their work: `delivery.js` opens tabs and sends prompts, `capture.js` saves results, `timeouts.js` enforces time limits, `shutdown.js` stops agents and `deletion.js` deletes workflows. `core.js` wraps the `hc` CLI, `discovery.js` finds installed agents and `execution.js` handles model capabilities and launch settings. These files live in `mods/herdr-workflows/`. |
 | Prompts, results and recovery | In the primary mod, `task-context.js` builds the step instructions, including the reading guidance and the workflow brief, `context.js` assembles upstream handoffs, `result-file.js` implements the result-file protocol and `checkpoint.js` handles timeout handoffs. |
 | Desktop layout | `layouts/herdr-workflows.json` connects the main panel to the tabs, agents and pane mods under `mods/herdr-workflows-*/`. For docking changes, check both `herdr-workflows/hosting.js` and `herdr-workflows-tabs/workflow-panel.js` under `mods/`. Each companion mod keeps its own copy of `colors.js`: edit `herdr-workflows-agents/colors.js`, then run `npm run sync:colors`. The companion mods are clones of Herdr's built-in tabs, agents and pane mods; after a Herdr upgrade, `npm run upstream-diff` shows what to port. |
+| Agent status | Workflows never reads status from the screen: each agent reports its own (OSC 7501 to Herdr Core). Claude Code and Codex do so natively. Cursor reports through `scripts/cursor-herdr-status.sh`, which `npm run install:cursor-hook` (`scripts/install-cursor-hook.mjs`) adds to `~/.cursor/hooks.json`. `discovery.js` checks for it and `graph.js` refuses Cursor steps without it. |
 | Workflow creation | The helper in `skills/herdr-workflows/scripts/create_workflow.py` submits requests. The primary mod’s `creation.js` validates and accepts them. Keep changes to the input format aligned with the [workflow input contract](skills/herdr-workflows/references/workflow-input.md). |
 
 ## Behavior to preserve
@@ -21,6 +22,10 @@ This repository provides a native Herdr Desktop panel for editing and running ag
 - Each attempt writes its result atomically to the assigned file outside the project, in Herdr’s app data (or the remote host’s state directory). The result file is the only capture path: never read results from terminal output.
 - Keep each step's starting context small. The workflow brief carries background every step needs once; the reading guidance in `task-context.js` keeps steps from filling their context with whole documents and long output. Check prompt or guidance changes against a past run with `npm run context-report`.
 - Creating a workflow saves it in Library and preserves the current draft. A retry uses the same immutable request ID and a fresh delivery ID. Read the matching reply to distinguish command delivery from acceptance. A retry must never overwrite an edited workflow or recreate a deleted one.
+
+## Setting up a machine
+
+Follow the [README install section](README.md#install). If the machine runs Cursor, run `npm run install:cursor-hook` there too: without the hook, Cursor never tells Herdr it is ready, and Workflows refuses Cursor steps. The script is safe to run again, so run it after pulling changes to `scripts/cursor-herdr-status.sh`. After installing, refresh agents in Workflows and check that Cursor's Model note no longer asks for the hook.
 
 ## Verification
 

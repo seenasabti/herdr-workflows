@@ -1,4 +1,4 @@
-import { applyExecutionArgs, executionOptions, normalizeSpeed } from "./execution.js";
+import { applyExecutionArgs, executionOptions, normalizeSpeed, cursorModelId, CURSOR_HOOK_MISSING } from "./execution.js";
 import { dependencyMode, dependencyRequest, requestError, setDependencyRequest, setUpstream } from "./dependencies.js";
 import { statusIs, UNFINISHED } from "./status.js";
 export const MAX_STEP_TIMEOUT_MINUTES = 360;
@@ -111,6 +111,11 @@ export function validate(w, agents) {
       if (s.speed && !options.speeds.some(o => o.id === normalizeSpeed(s.speed))) errors.push(`${label}: selected speed is unavailable for this model. Choose Default speed or another model.`);
       if (s.reasoningEffort && !options.efforts.some(o => o.id === s.reasoningEffort)) {
         errors.push(`${label}: selected reasoning effort is unavailable for this model. Choose Default effort or another model.`);
+      }
+      const agent = agents.find(a => a.key === s.agent);
+      if (agent?.executionKind === "cursor" && !agent.statusHook) errors.push(`${label}: ${CURSOR_HOOK_MISSING}`);
+      if (agent?.executionKind === "cursor" && cursorModelId(agent, s.model, s) === null) {
+        errors.push(`${label}: Cursor doesn’t list this model with the selected reasoning effort and speed. Choose another combination.`);
       }
     }
     if (!(Number(s.timeout) >= 1 && Number(s.timeout) <= MAX_STEP_TIMEOUT_MINUTES)) errors.push(`${label}: timeout must be 1–${MAX_STEP_TIMEOUT_MINUTES} minutes.`);

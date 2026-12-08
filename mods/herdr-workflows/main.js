@@ -5,7 +5,7 @@ import { copy, uid, step, workflow, starterWorkflow, validate, ordered, reorderS
 import { statusIs, UNFINISHED } from "./status.js";
 import { Runner } from "./runner.js";
 import { RUNS, CAPS, LIBRARY, DRAFT } from "./keys.js";
-import { discover } from "./discovery.js";
+import { discover, AGENTS_MAX_AGE } from "./discovery.js";
 import { workflowTheme, icon, tint, button, label, hint, runStatus } from "./ui.js";
 import { setUpstream } from "./dependencies.js";
 import { AutoDismissNotices } from "./notices.js";
@@ -29,6 +29,7 @@ export default class Workflows extends View {
     this.sectionHeight = Number.isFinite(sectionHeight) && sectionHeight > 0 ? sectionHeight : 350;
     this.graphScroll = ScrollHandle.new(); this.detailsScroll = ScrollHandle.new(); this.libraryScroll = ScrollHandle.new();
     this.pickerHandles = { agent: cx.focus_handle(), model: cx.focus_handle(), speed: cx.focus_handle(), reasoning: cx.focus_handle(), context: cx.focus_handle() };
+    this.pickerScroll = ScrollHandle.new();
     this.w = copy(shared(DRAFT) ?? shared(LIBRARY)?.[0] ?? workflow());
     this.selected = this.w.steps[0]?.id;
     this.handle = cx.focus_handle();
@@ -55,7 +56,12 @@ export default class Workflows extends View {
     if (this.graphState.sync(this)) this.populate();
     if (checking()) return;
     if (!this.host.floating) this.refresh(cx);
-    cx.timer.every(2000, cx => { this.host.heartbeat(); if (!this.host.floating) this.runner.tick(cx); });
+    cx.timer.every(2000, cx => {
+      this.host.heartbeat();
+      if (this.host.floating) return;
+      this.runner.tick(cx);
+      this.refreshIfStale(cx, AGENTS_MAX_AGE);
+    });
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
@@ -106,6 +112,11 @@ export default class Workflows extends View {
     setShared(LIBRARY, [copy(this.w), ...(shared(LIBRARY) ?? []).filter(w => w.id !== this.w.id)]);
     setShared(DRAFT, copy(this.w)); this.saved = true; this.error = null;
   }
+  // Model lists change when a provider releases a model, so discovery reruns
+  // once its result is older than `age`.
+  refreshIfStale(cx, age) {
+    if (!this.refreshing && Date.now() - (this.discoveredAt ?? 0) > age) this.refresh(cx);
+  }
   refresh(cx) {
     if (this.refreshing) return;
     this.refreshing = true;
@@ -115,12 +126,15 @@ export default class Workflows extends View {
     cx.spawn(async cx => {
       try { const found = await discover(machine); if (this.machine === machine) { this.agents = found; this.agentError = null; } }
       catch (e) { this.agentError = String(e.message ?? e); }
-      finally { this.refreshing = false; cx.notify(); }
+      // A failed attempt also waits for the next interval; Retry checks at once.
+      finally { this.refreshing = false; this.discoveredAt = Date.now(); cx.notify(); }
     });
   }
+  // A background refresh keeps the known agents usable; only a first discovery blocks Run.
+  findingAgents() { return this.refreshing && !this.agents.length; }
   start(cx) {
     try {
-      if (this.refreshing) throw new Error("Wait for agent discovery to finish.");
+      if (this.findingAgents()) throw new Error("Wait for agent discovery to finish.");
       this.runner.start(this.w, this.agents); this.error = null; this.mode = "runs"; this.runner.tick(cx);
     } catch (e) { this.error = String(e.message ?? e); }
   }
@@ -218,7 +232,7 @@ export default class Workflows extends View {
       .child(button("back-build", "Back to builder", () => { this.mode = "edit"; }, { glyph: "step", small: true }).h(30));
     const firstIncomplete = this.w.steps.find(s => !s.prompt.trim() || !s.agent || !s.name.trim());
     const readiness = deletion ? deletion.state === "failed" ? "Agent cleanup needs attention" : "Stopping and removing workflow agents…"
-      : this.refreshing ? "Checking agents…"
+      : this.findingAgents() ? "Checking agents…"
       : unfinished ? "This workflow has an unfinished run"
       : errors.length ? firstIncomplete ? `Finish setting up ${firstIncomplete.name || "your step"}` : "Check workflow settings"
       : `${this.w.steps.length} ${this.w.steps.length === 1 ? "step" : "steps"} · Ready to run`;
@@ -228,7 +242,7 @@ export default class Workflows extends View {
         .child(h_flex().min_w(0).gap(5).items_center().text_color(t.muted).tooltip(folder || "Choose a Herdr space")
           .child(icon("folder", 11)).child(div().flex_1().min_w(0).truncate().text_size(11).line_height(1.2).child(active ? `Runs in ${active.name}` : "Choose a space to run")))
         .when(Boolean(this.w.steps.length), el => el.child(h_flex().min_w(0).gap(5).items_center().text_size(10).line_height(1.2).text_color(t.dim).tooltip(readiness)
-          .child(div().size(5).flex_none().rounded(3).bg(!errors.length && !this.refreshing ? t.done : t.dim))
+          .child(div().size(5).flex_none().rounded(3).bg(!errors.length && !this.findingAgents() ? t.done : t.dim))
           .child(div().flex_1().min_w(0).truncate().child(readiness)))))
       .child(button("run", deletion ? "" : unfinished ? "View run" : "Run", cx => {
         if (deletion) this.deleteWorkflow(this.w.id, cx);
@@ -236,7 +250,7 @@ export default class Workflows extends View {
         else { if (firstIncomplete) this.select(firstIncomplete.id); this.start(cx); }
       }, {
         glyph: deletion ? "trash" : unfinished ? "activity" : "play", small: true, kind: deletion ? "danger" : "primary",
-        disabled: deletion ? deletion.state !== "failed" : this.refreshing || !active || !this.w.steps.length,
+        disabled: deletion ? deletion.state !== "failed" : this.findingAgents() || !active || !this.w.steps.length,
         hint: deletion ? "Delete this workflow and all of its agent sessions"
           : unfinished ? "Open this workflow’s unfinished run" : "Run ready steps in parallel in the selected space"
       })

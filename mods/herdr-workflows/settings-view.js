@@ -2,11 +2,15 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Button, Popover, Input, Textarea, TextareaState } from "gpui-base";
 import { MAX_STEP_TIMEOUT_MINUTES, BRIEF_LIMIT, ordered, dependents } from "./graph.js";
 import { executionOptions, normalizeSpeed } from "./execution.js";
+import { PICKER_MAX_AGE } from "./discovery.js";
 import { workflowTheme, icon, tint, button, label, hint } from "./ui.js";
 import { CONTEXT_OPTIONS, contextMode } from "./context.js";
 import { REQUEST_LIMIT, dependencyRequest, setDependencyRequest, setUpstream } from "./dependencies.js";
 
 // Workflows methods for the selected step's settings.
+// Picker sizes in pixels: the tallest list, and a row without and with a description.
+const PICKER_HEIGHT = 380, PICKER_ROW = 34, PICKER_ROW_WITH_NOTE = 52;
+
 export const settingsView = {
   field(key, multiline = false) {
     const t = workflowTheme();
@@ -74,22 +78,39 @@ export const settingsView = {
   picker(id, current, options, choose, glyph, disabled = false) {
     const t = workflowTheme(), selected = options.findIndex(o => o.selected);
     const commit = (index) => { const option = options[index]; if (!option) return; choose(option.id); this.menu = null; this.draft(); this.populate(); };
-    const list = v_flex().id(`wf-options-${id}`).w(Math.max(220, Math.min(350, this.width - 28))).max_h(280).p(5).gap(2)
-      .overflow_y_scrollbar().rounded(10).bg(t.popover).border_1().border_color(t.border)
+    // Only one picker is open at a time, so they share a scroll handle. Option i
+    // is the list's child i: nothing else goes in the list while it has options.
+    // As in the Library, a long list needs a definite height and rows that
+    // don't shrink: max-height alone squeezes the rows and leaves nothing to scroll.
+    const rows = options.reduce((sum, o) => sum + (o.description ? PICKER_ROW_WITH_NOTE : PICKER_ROW) + 2, 8);
+    const list = v_flex().id(`wf-options-${id}`).w(Math.max(220, Math.min(350, this.width - 28))).flex_none().p(5).gap(2)
+      .when(rows > PICKER_HEIGHT, el => el.h(PICKER_HEIGHT))
+      .overflow_y_scrollbar().track_scroll(this.pickerScroll).rounded(10).bg(t.popover).border_1().border_color(t.border)
       .track_focus(this.pickerHandles[id]).on_key_down((e, cx) => {
-        if (["down", "up"].includes(e.key)) { this.highlight = ((this.highlight ?? 0) + (e.key === "down" ? 1 : -1) + options.length) % options.length; cx.stop_propagation(); cx.notify(); }
+        const move = { down: 1, up: -1, pagedown: 8, pageup: -8 }[e.key];
+        if (move && options.length) {
+          const from = this.highlight ?? 0;
+          this.highlight = Math.abs(move) === 1 ? (from + move + options.length) % options.length : Math.max(0, Math.min(options.length - 1, from + move));
+          this.pickerScroll.scroll_to_item(this.highlight); cx.stop_propagation(); cx.notify();
+        }
+        if (e.key === "home" || e.key === "end") { this.highlight = e.key === "home" ? 0 : Math.max(0, options.length - 1); this.pickerScroll.scroll_to_item(this.highlight); cx.stop_propagation(); cx.notify(); }
         if (e.key === "enter") { commit(this.highlight ?? 0); cx.stop_propagation(); cx.notify(); }
         if (e.key === "escape") { this.menu = null; cx.stop_propagation(); cx.notify(); }
       })
       .when(!options.length, el => el.child(div().p(10).child(hint(this.refreshing ? "Finding installed agents…" : "No agents found. Use Refresh to check again."))))
-      .children(options.map((o, i) => Button.new(`wf-option-${id}-${i}`).w_full().min_h(34).px(9).py(7).gap(8).flex().items_center().rounded(6)
+      .children(options.map((o, i) => Button.new(`wf-option-${id}-${i}`).w_full().flex_none().min_h(PICKER_ROW).px(9).py(7).gap(8).flex().items_center().rounded(6)
         .bg((this.highlight ?? selected) === i ? t.selected : t.popover).text_color(t.foreground).text_size(12).hover(el => el.bg(t.hover)).focus(el => el.bg(t.selected))
         .accessibility_label(o.name).selected(Boolean(o.selected)).on_click((_e, cx) => { commit(i); cx.notify(); })
         .child(div().w(14).flex_none().when(o.selected, el => el.child(icon("check", 13).text_color(t.accent))))
         .child(v_flex().flex_1().min_w(0).gap(3).child(div().child(o.name))
           .when(Boolean(o.description), el => el.child(div().text_size(10.5).line_height(1.35).text_color(t.muted).child(o.description))))));
     return Popover.new(`wf-select-${id}`).disabled(disabled).open(!disabled && this.menu === id).anchor("bottom_left").track_focus(this.pickerHandles[id])
-      .on_open_change((open, cx) => { this.menu = open ? id : null; if (open) this.library = false; this.highlight = Math.max(0, selected); cx.notify(); })
+      .on_open_change((open, cx) => {
+        this.menu = open ? id : null; if (open) this.library = false; this.highlight = Math.max(0, selected);
+        if (open) this.pickerScroll.scroll_to_item(this.highlight);
+        if (open && ["agent", "model"].includes(id)) this.refreshIfStale(cx, PICKER_MAX_AGE);
+        cx.notify();
+      })
       .trigger(Button.new(`wf-pick-${id}`).w_full().h(35).px(10).gap(8).flex().items_center().rounded(8)
         .border_1().border_color(this.menu === id ? t.accent : t.input).bg(t.background).text_color(t.foreground).text_size(12)
         .disabled(disabled).when(disabled, el => el.opacity(0.55))
