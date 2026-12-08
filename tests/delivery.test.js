@@ -1,9 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
-registerHooks({ resolve(specifier, context, next) {
-  return specifier === 'herdr' ? { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true } : next(specifier, context);
-} });
 const { reset, saveAgentResult, state } = await import('./herdr-stub.js');
 const { Runner, DELETIONS } = await import('../mods/herdr-workflows/runner.js');
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'] }];

@@ -1,10 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
-registerHooks({ resolve(specifier, context, next) {
-  if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
-  return next(specifier, context);
-} });
 const { handoffTag, extractHandoff, resultFileInstruction } = await import('../mods/herdr-workflows/result-file.js');
 
 test('handoff framing is scoped to the run, step, attempt and completion phase', () => {

@@ -1,9 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
-registerHooks({ resolve(specifier, context, next) {
-  return specifier === 'herdr' ? { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true } : next(specifier, context);
-} });
 const { reset, saveAgentResult } = await import('./herdr-stub.js');
 const { withTaskContext } = await import('../mods/herdr-workflows/task-context.js');
 const { retryPrompt } = await import('../mods/herdr-workflows/checkpoint.js');

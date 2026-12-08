@@ -1,15 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
 const stub = new URL('./herdr-stub.js', import.meta.url).href;
 const modules = ['herdr-workflows-agents', 'herdr-workflows-pane', 'herdr-workflows-tabs'].map(name => new URL(`../mods/${name}/colors.js`, import.meta.url).href);
-registerHooks({ resolve(specifier, context, next) {
-  if (specifier === 'herdr') return { url: stub, shortCircuit: true };
-  return next(specifier, context);
-} });
 const { state, reset } = await import('./herdr-stub.js');
 const copies = await Promise.all(modules.map(url => import(url)));
 const key = 'herdr-workflows.agent-colors.catppuccin.v1';
@@ -34,7 +29,8 @@ function boundedAllocation(body) {
 test('all three mods keep identical pastel allocation code and the six initial Catppuccin colors', () => {
   reset();
   const sources = modules.map(url => readFileSync(new URL(url), 'utf8'));
-  assert.equal(sources[0], sources[1]); assert.equal(sources[1], sources[2]);
+  const hint = 'Edit mods/herdr-workflows-agents/colors.js, then run npm run sync:colors.';
+  assert.equal(sources[1], sources[0], hint); assert.equal(sources[2], sources[0], hint);
   for (let i = 0; i < base.length; i++) copies[i % copies.length].agentPastel({ agent: true }, `t${i}`, dark);
   assert.deepEqual(Object.values(state.get(key)), base);
 });

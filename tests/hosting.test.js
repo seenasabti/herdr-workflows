@@ -1,10 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
-registerHooks({ resolve(specifier, context, next) {
-  if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
-  return next(specifier, context);
-} });
 const { reset, state, uiActions, setLayout } = await import('./herdr-stub.js');
 const { GraphHost, GraphState, HOST, MAXIMIZED } = await import('../mods/herdr-workflows/hosting.js');
 const { syncWorkflowPanel } = await import('../mods/herdr-workflows-tabs/workflow-panel.js');

@@ -1,10 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
-registerHooks({ resolve(specifier, context, next) {
-  if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
-  return next(specifier, context);
-} });
 const { reset, state, files, saveAgentResult, setFileReader, sentPrompt } = await import('./herdr-stub.js');
 const { Runner, LEASES } = await import('../mods/herdr-workflows/runner.js');
 const { CHECKPOINT_GRACE } = await import('../mods/herdr-workflows/checkpoint.js');

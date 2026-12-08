@@ -1,15 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-registerHooks({ resolve(specifier, context, next) {
-  if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
-  return next(specifier, context);
-} });
 const { reset, state, setAppHome } = await import('./herdr-stub.js');
 const { Runner, RUNS, LIBRARY } = await import('../mods/herdr-workflows/runner.js');
 const { saveCheckpoint } = await import('../mods/herdr-workflows/checkpoint.js');

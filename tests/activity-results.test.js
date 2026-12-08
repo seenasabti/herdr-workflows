@@ -1,11 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
-registerHooks({ resolve(specifier, context, next) {
-  if (specifier === 'herdr') return { url: new URL('./ui-herdr-stub.js', import.meta.url).href, shortCircuit: true };
-  if (specifier === 'gpui-kit' || specifier === 'gpui-base') return { url: new URL('./gpui-stub.js', import.meta.url).href, shortCircuit: true };
-  return next(specifier, context);
-} });
 const { reset, state, setFileReader } = await import('./herdr-stub.js');
 const { pathTo, v_flex, scrollWheel } = await import('./gpui-stub.js');
 const { default: Workflows } = await import('../mods/herdr-workflows/main.js');

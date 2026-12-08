@@ -1,11 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { dirname } from 'node:path';
-registerHooks({ resolve(specifier, context, next) {
-  if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
-  return next(specifier, context);
-} });
 const { reset, state, setMachines, saveAgentResult, sentPrompt } = await import('./herdr-stub.js');
 const { Runner, RUNS, LIBRARY, DRAFT, DELETIONS } = await import('../mods/herdr-workflows/runner.js');
 const { reorderSteps } = await import('../mods/herdr-workflows/graph.js');

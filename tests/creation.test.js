@@ -1,9 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
-registerHooks({ resolve(specifier, context, next) {
-  return specifier === 'herdr' ? { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true } : next(specifier, context);
-} });
 const { reset, state, files, setFileWriter } = await import('./herdr-stub.js');
 const { creationPaths, normalizeCreationRequest, planCreation, consumeCreationRequest } = await import('../mods/herdr-workflows/creation.js');
 const LIBRARY = 'herdr-workflows.library.v1', DRAFT = 'herdr-workflows.draft.v1', RUNS = 'herdr-workflows.runs.v1';
