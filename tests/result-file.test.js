@@ -307,7 +307,8 @@ test('child signals and incomplete helper groups cannot advance a parent or publ
   files.set(location.path, frame(location, 'Parent verified the delegated evidence.'));
   await runner.accept(run.id, step.id, latest, 1, cx);
   await Promise.all(pending);
-  assert.equal(runner.get(run.id).steps[0].handoff.result, 'Parent verified the delegated evidence.');
+  assert.equal(runner.get(run.id).steps[0].handoff.summaryStatus, 'captured');
+  assert.equal(runner.get(run.id).steps[0].handoff.resultSource.path, location.path);
 });
 
 test('an outstanding helper wait cannot finish a cancelled or replaced attempt', async () => {

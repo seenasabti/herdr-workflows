@@ -5,8 +5,8 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
   return next(specifier, context);
 } });
-const { reset, files, saveAgentResult, setFileReader, sentPrompt } = await import('./herdr-stub.js');
-const { Runner } = await import('../mods/herdr-workflows/runner.js');
+const { reset, state, files, saveAgentResult, setFileReader, sentPrompt } = await import('./herdr-stub.js');
+const { Runner, LEASES } = await import('../mods/herdr-workflows/runner.js');
 const { CHECKPOINT_GRACE } = await import('../mods/herdr-workflows/checkpoint.js');
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'], modelFlag: '--model' }];
 const workflow = { id: 'timeout-workflow', name: 'Timeout check', steps: ['a', 'b'].map((id, i) => ({ id, name: id, agent: 'codex', model: 'test-model', prompt: `ONLY ${id}`, upstream: i ? ['a'] : [], upstreamContext: 'off', timeout: 1 })) };
@@ -80,7 +80,7 @@ test('pause lets an in-flight step save its result and holds its dependent acros
   assert.equal(parent.status, 'complete');
   assert.equal(parent.handoff.summaryStatus, 'captured');
 
-  runner.update(run.id, null, { lease: 0 });
+  state.set(LEASES, { [run.id]: 0 });
   const nextOwner = new Runner();
   nextOwner.tick(cx);
   nextOwner.launch(run.id, 'b', cx);
@@ -253,7 +253,7 @@ test('a reloaded owner stops an interrupted checkpoint without duplicating the h
   const waiting = new Promise(resolve => { entered = resolve; });
   api.handoffEntered = entered; api.holdHandoff = new Promise(resolve => { release = resolve; });
   r.tick(cx); await waiting;
-  r.update(run.id, null, { lease: Date.now() - 13000 });
+  state.set(LEASES, { [run.id]: Date.now() - 13000 });
   const replacement = new Runner(), next = context(); replacement.tick(next.cx); await next.flush();
   assert.equal(replacement.get(run.id).steps[0].status, 'timeout');
   release(result({ turn: 2, wait: { ended: false, reason: 'exit' } })); await flush();

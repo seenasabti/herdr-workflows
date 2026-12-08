@@ -108,6 +108,13 @@ export function formatHandoff(report, step) {
     "## Worktree changes observed during this step", "", filesText(report),
     ...(report.warnings?.length ? ["", "## Collection notes", "", ...report.warnings] : [])].join("\n");
 }
+// Run history keeps a report's metadata. Activity reads an archived report
+// from its file, so its text stays in shared state only when archiving failed.
+export function storedHandoff(report) {
+  const { text, result, ...metadata } = report;
+  return report.fileSaved ? metadata : { ...metadata, result };
+}
+export const storedReport = ({ text, notes, ...metadata }) => metadata;
 function filesText(report) {
   return report.filesRequested === false ? "File tracking was not requested for this step." : !Array.isArray(report.files) ? "Per-step file tracking was unavailable. Inspect current files and diffs."
     : report.files.length ? report.files.map(f => `- ${f.change}: ${JSON.stringify(f.path)}`).join("\n") : "No file-content changes observed during this step.";

@@ -2,7 +2,7 @@ import { exec, spaces, focused, panes, shared, setShared, terminals, machines, c
 import { copy, uid, occupiesSlot, readySteps, MAX_PARALLEL_STEPS, validate, argvFor, completed, activeStates, hasUnfinishedRun, canPauseRun } from "./graph.js";
 import { catalogModels, configuredModel, codexSubagentFeature, claudeEfforts, claudeCatalogModels } from "./execution.js";
 import { CHECKPOINT_GRACE, newCheckpoint, captureProgress, saveCheckpoint, handoffPrompt, readHandoff, retryPrompt } from "./checkpoint.js";
-import { contextMode, needsFileTracking, snapshotWorktree, handoffInstruction, collectStepHandoff, fallbackHandoff, formatHandoff, withUpstreamContext } from "./context.js";
+import { contextMode, needsFileTracking, snapshotWorktree, handoffInstruction, collectStepHandoff, fallbackHandoff, formatHandoff, storedHandoff, storedReport, withUpstreamContext } from "./context.js";
 import { dependencyMode } from "./dependencies.js";
 import { OWNERSHIP, newArtifactStore, rememberArtifacts, artifactLocations, pendingArtifactWrites, removeArtifactNotes, removeCreationRequests } from "./artifacts.js";
 import { label, workflowLabel } from "./identity.js";
@@ -12,6 +12,9 @@ import { resolveResultStore, prepareResultFile } from "./result-file.js";
 export const RUNS = "herdr-workflows.runs.v1";
 export const CAPS = "herdr-workflows.agents.v1";
 export const LIBRARY = "herdr-workflows.library.v1", DRAFT = "herdr-workflows.draft.v1", DELETIONS = "herdr-workflows.deletions.v1";
+export const LEASES = "herdr-workflows.leases.v1";
+// A runner owns a run until its lease is this old; it renews well before then.
+const LEASE_TIMEOUT = 12000, LEASE_RENEWAL = 4000;
 const message = e => String(e?.message ?? e);
 const absent = e => e?.kind === "not_found" || /not_found|not found|no such terminal|no terminal/i.test(message(e));
 const parseJson = text => { try { return JSON.parse(text); } catch { return null; } };
@@ -164,6 +167,15 @@ export class Runner {
     jobs[id] = { ...jobs[id], ...patch, updated: Date.now() }; setShared(DELETIONS, jobs);
     return jobs[id];
   }
+  // Ownership heartbeats live in their own small key, so renewing one never
+  // rewrites the run history that every mod re-renders from.
+  leaseOf(run) { return (shared(LEASES) ?? {})[run.id] ?? 0; }
+  renewLease(id, force = false) {
+    const leases = shared(LEASES) ?? {}, now = Date.now();
+    if (!force && now - (leases[id] ?? 0) < LEASE_RENEWAL) return;
+    const current = Object.fromEntries(Object.entries(leases).filter(([, at]) => now - at < LEASE_TIMEOUT));
+    setShared(LEASES, { ...current, [id]: now });
+  }
   all() { return shared(RUNS) ?? []; }
   get(id) { return this.all().find(r => r.id === id); }
   save(run) {
@@ -191,29 +203,29 @@ export class Runner {
     if (hasUnfinishedRun(this.all(), w.id, space.id)) throw new Error("This workflow is already running or has an unfinished run in this space. Open Runs to retry or cancel it.");
     const folder = (f?.space === space.id ? f.cwd : null) || panes().find(p => space.tabs.some(t => t.id === p.tab) && p.cwd)?.cwd || space.folder;
     if (!folder) throw new Error("Open a terminal in the intended worktree first.");
-    const r = { id: uid(), workflow: w.id, name: w.name, space: space.id, spaceName: space.name, machine: space.machine, folder, created: Date.now(), updated: Date.now(), owner: this.owner, lease: Date.now(), steps: w.steps.map(s => ({ ...copy(s), upstreamContext: contextMode(s), argv: argvFor(agents.find(a => a.key === s.agent), s.model, agents.find(a => a.key === s.agent), s), status: "queued", attempt: 0 })) };
+    const r = { id: uid(), workflow: w.id, name: w.name, space: space.id, spaceName: space.name, machine: space.machine, folder, created: Date.now(), updated: Date.now(), owner: this.owner, steps: w.steps.map(s => ({ ...copy(s), upstreamContext: contextMode(s), argv: argvFor(agents.find(a => a.key === s.agent), s.model, agents.find(a => a.key === s.agent), s), status: "queued", attempt: 0 })) };
     r.artifactStore = newArtifactStore(); rememberArtifacts(r);
-    this.save(r); return r;
+    this.save(r); this.renewLease(r.id, true); return r;
   }
   tick(cx) {
     if (checking()) return;
     for (const job of Object.values(shared(DELETIONS) ?? {})) {
       if (job.state === "complete" && (job.targets || job.artifactRoots || job.runIds || job.machines)) this.completeDeletion(job.id);
       if (!["queued", "running"].includes(job.state)) continue;
-      if (job.owner !== this.owner && Date.now() - (job.lease ?? 0) < 12000) continue;
+      if (job.owner !== this.owner && Date.now() - (job.lease ?? 0) < LEASE_TIMEOUT) continue;
       this.updateDeletion(job.id, { owner: this.owner, lease: Date.now() });
       if (!this.deleteBusy.has(job.id)) this.processDeletion(job.id, cx);
     }
     for (const r of this.all()) {
       if (r.deleting || this.deletion(r.workflow)) continue;
       if (!r.steps.some(s => activeStates.includes(s.status) || this.tracksBudget(s))) continue;
-      if (r.owner !== this.owner && Date.now() - (r.lease ?? 0) < 12000) continue;
+      if (r.owner !== this.owner && Date.now() - this.leaseOf(r) < LEASE_TIMEOUT) continue;
       if (r.owner !== this.owner) {
         r.owner = this.owner;
         // A source reload may leave a spawn/send already in flight. Never repeat it.
         for (const s of r.steps) if (["launching", "submitting"].includes(s.status)) Object.assign(s, { status: "failed", detail: "App or mod reloaded during delivery. Open the existing tab and inspect it; retry explicitly to start a fresh session." });
-      }
-      r.lease = Date.now(); this.save(r);
+        this.save(r); this.renewLease(r.id, true);
+      } else this.renewLease(r.id);
       if (r.cancelled) { this.cancel(r.id, cx); continue; }
       for (const s of r.steps) {
         if (s.status === "timing_out") {
@@ -404,7 +416,7 @@ export class Runner {
     let detail = report.summaryStatus === "not_requested" ? "Task complete. File-change report saved." : "Task result captured";
     if (missing) detail = delay === undefined ? CAPTURE_EXHAUSTED
       : `Task finished. Retrying result capture in ${delay / 1000}s. Following steps will resume after capture.`;
-    this.update(id, sid, { status: missing ? "result_missing" : "complete", handoff: report, fileBaseline: null, recaptureBaseline: null, finished: Date.now(), detail });
+    this.update(id, sid, { status: missing ? "result_missing" : "complete", handoff: storedHandoff(report), fileBaseline: null, recaptureBaseline: null, finished: Date.now(), detail });
   }
   recapture(id, sid, cx) {
     const run = this.get(id), step = run?.steps.find(step => step.id === sid);
@@ -412,7 +424,7 @@ export class Runner {
       || !(step?.status === "result_missing" || step?.status === "complete" && step.handoff?.summaryStatus === "unavailable")) return;
     if (!completed(step.completion, step.submittedTurn)) throw new Error("This attempt has no verified task completion to recapture.");
     if (run.owner !== this.owner && run.steps.some(step => ["launching", "submitting", "running", "needs_input", "saving_context", "timing_out", "cancelling"].includes(step.status))) throw new Error("Wait for the active step before recapturing a result.");
-    this.update(id, null, { owner: this.owner, lease: Date.now() });
+    this.update(id, null, { owner: this.owner }); this.renewLease(id, true);
     this.startRecapture(id, step, cx);
   }
   startRecapture(id, step, cx) {
@@ -546,7 +558,7 @@ export class Runner {
           if (!s.terminal && s.launchPending) { this.update(id, s.id, { detail: "Waiting for the starting tab so its agents can be stopped." }); return; }
           await this.stopStepAgents(r, s);
           const current = this.get(id)?.steps.find(step => step.id === s.id);
-          if (current && !completed) this.update(id, s.id, { status: "cancelled", detail: "Cancelled" });
+          if (current && !completed) this.update(id, s.id, { status: "cancelled", detail: "Cancelled", fileBaseline: null });
         };
         // Stop live branches first. Long workflows can also have many finished tabs.
         steps.sort((a, b) => Number(a.status === "complete") - Number(b.status === "complete"));
@@ -582,8 +594,9 @@ export class Runner {
           stopTargets: null, launchPending: false, launchUnresolved: false,
           submittedPrompt: null, submitted: null, taskFinishedAt: null, completion: null, handoffDeadline: null, handoff: null, sharedFileWindow: !rerun && step.sharedFileWindow, fileBaseline: rerun ? null : s.fileBaseline, recaptureBaseline: null, captureRound: 0, finished: null,
           resultHistory: s.handoff ? [...(s.resultHistory ?? []), { attempt: s.attempt, path: s.handoff.path, resultPath: s.handoff.resultSource?.path, summaryStatus: s.handoff.summaryStatus, finished: s.finished }].slice(-10) : s.resultHistory,
-          checkpoint: rerun ? null : s.checkpoint, retryContext: rerun ? null : s.checkpoint ?? s.retryContext,
-          checkpointHistory: s.checkpoint ? [...(s.checkpointHistory ?? []).filter(report => report.attempt !== s.checkpoint.attempt), s.checkpoint].slice(-10) : s.checkpointHistory,
+          // The retry prompt carries the latest progress report; history keeps only where each one was saved.
+          checkpoint: null, retryContext: rerun ? null : s.checkpoint ?? s.retryContext,
+          checkpointHistory: s.checkpoint ? [...(s.checkpointHistory ?? []).filter(report => report.attempt !== s.checkpoint.attempt), storedReport(s.checkpoint)].slice(-10) : s.checkpointHistory,
           attempt: s.attempt + 1, detail: rerun ? "Rerun queued in a fresh session" : s.checkpoint ? "Retry queued with the saved progress report" : "Retry queued in a fresh session" });
       } catch (e) { this.update(id, sid, { detail: `Could not stop previous session: ${message(e)}. Stop it in its tab before Retry.` }); }
       finally { this.busy.delete(stepKey(id, sid)); cx.notify(); }

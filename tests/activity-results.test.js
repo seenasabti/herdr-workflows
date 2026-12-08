@@ -6,7 +6,7 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'gpui-kit' || specifier === 'gpui-base') return { url: new URL('./gpui-stub.js', import.meta.url).href, shortCircuit: true };
   return next(specifier, context);
 } });
-const { reset, state } = await import('./herdr-stub.js');
+const { reset, state, setFileReader } = await import('./herdr-stub.js');
 const { pathTo, v_flex, scrollWheel } = await import('./gpui-stub.js');
 const { default: Workflows } = await import('../mods/herdr-workflows/main.js');
 const { Runner, RUNS } = await import('../mods/herdr-workflows/runner.js');
@@ -19,7 +19,7 @@ function fixture(id = 'run') {
 function setup(runs = [fixture()]) {
   reset(); state.set(RUNS, structuredClone(runs));
   const expandedReports = Object.fromEntries(runs.flatMap(r => [[r.id + '/map', true], [r.id + '/map/handoff', true]]));
-  return Object.assign(Object.create(Workflows.prototype), { runner: new Runner(), expanded: Object.fromEntries(runs.map(r => [r.id, true])), expandedReports });
+  return Object.assign(Object.create(Workflows.prototype), { runner: new Runner(), expanded: Object.fromEntries(runs.map(r => [r.id, true])), expandedReports, reportTexts: new Map() });
 }
 const find = (tree, id) => pathTo(tree, node => node.id === id)?.at(-1);
 function strings(node) { return typeof node === 'string' ? node : (node?.nodes ?? []).map(strings).join(''); }
@@ -169,4 +169,21 @@ test('wheel scrolling outside the text body still moves the Activity panel', () 
   const outer = { offset: -200, minimum: -2000 };
   scrollWheel(activity, copy, { x: 0, y: -40 }, new Map([['activity', outer]]));
   assert.equal(outer.offset, -240);
+});
+
+test('an archived result is read from its file once when shown, and an unarchived one is rebuilt from Activity', async () => {
+  const run = fixture(), step = run.steps[0];
+  step.handoff = { path: '/app/data/herdr-workflows/run/map/attempt-1-completed.md', relative: 'data/herdr-workflows/run/map/attempt-1-completed.md',
+    created: 7, fileSaved: true, summaryStatus: 'captured', root: '/worktree', files: [], warnings: [], errors: [] };
+  const view = setup([run]), reads = [], pending = [];
+  setFileReader(async path => { reads.push(path); return 'Archived result: UX-7 keyboard trap.'; });
+  const cx = { notify() {}, spawn(fn) { pending.push(fn(cx)); } };
+  assert.match(strings(view.runCard(run, [run], cx)), /Loading the saved result/);
+  await Promise.all(pending.splice(0));
+  assert.match(strings(view.runCard(run, [run], cx)), /Archived result: UX-7 keyboard trap\./);
+  assert.deepEqual(reads, [step.handoff.path]);
+  const unarchived = { ...step.handoff, fileSaved: false, result: 'Kept in Activity: REVIEW-2.' };
+  run.steps[0] = { ...step, handoff: unarchived };
+  assert.match(strings(view.runCard(run, [run], cx)), /Kept in Activity: REVIEW-2\./);
+  assert.equal(pending.length, 0);
 });

@@ -100,7 +100,7 @@ test('analysis workflow creation, fresh sessions, branched handoffs and final re
   assert.doesNotMatch(byId.admin, /Trace first-time reviewer navigation/);
   assert.match(byId.report, /Prioritize across QA administration and review/);
   assert.doesNotMatch(byId.report, /Inspect setup recovery|Trace first-time reviewer navigation/);
-  assert.match(result.steps.at(-1).handoff.text, /Accord usability report: ADMIN-1 and REVIEW-1/);
+  assert.match(files.get(result.steps.at(-1).handoff.resultSource.path), /Accord usability report: ADMIN-1 and REVIEW-1/);
   assert.equal(result.steps.at(-1).handoff.fileSaved, true);
   assert.deepEqual(state.get(DRAFT), draft);
   assert.deepEqual(state.get(LIBRARY)[0], saved, 'run-time state must not change the reusable definition');

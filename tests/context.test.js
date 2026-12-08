@@ -12,7 +12,7 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 const { reset, files, saveAgentResult, setFileReader, sentPrompt } = await import('./herdr-stub.js');
 const { Runner } = await import('../mods/herdr-workflows/runner.js');
-const { snapshotWorktree, changedFiles, contextMode, withUpstreamContext } = await import('../mods/herdr-workflows/context.js');
+const { snapshotWorktree, changedFiles, contextMode, withUpstreamContext, formatHandoff } = await import('../mods/herdr-workflows/context.js');
 const result = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
 const text = stdout => ({ code: 0, stdout, stderr: '' });
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'], modelFlag: '--model' }];
@@ -131,7 +131,8 @@ test('Files only excludes parent summaries; Off excludes parent context while ev
     if (mode === 'files') { assert.match(prompts[1], /A\.txt/); assert.doesNotMatch(prompts[1], /SUMMARY_|completed\.md|handoff\.md/); }
     else { assert.doesNotMatch(prompts[1], /Context from completed upstream steps|SUMMARY_A/); assert.equal(api.calls.filter(c => c[0] === 'git').length, 0); }
     assert.ok(r.get(run.id).steps.every(s => s.handoff.summaryStatus === 'captured'));
-    assert.match(r.get(run.id).steps[1].handoff.result, /SUMMARY_B/);
+    const b = r.get(run.id).steps[1].handoff;
+    assert.match(files.get(b.resultSource.path), /SUMMARY_B/); assert.equal(b.result, undefined, 'an archived result stays out of shared state');
   }
 });
 
@@ -152,7 +153,7 @@ test('missing Git tracking or report-write permission keeps the summary availabl
   const report = r.get(run.id).steps[0].handoff;
   assert.equal(report.files, null); assert.equal(report.fileSaved, false); assert.match(report.errors.join(), /write failed/);
   const prompt = api.calls.find(c => c[1] === 'send' && c.at(-1).includes('## Your task\n\nTASK[B]')).at(-1);
-  assert.match(prompt, /SUMMARY_A/); assert.match(report.text, /file tracking was unavailable/); assert.match(prompt, /Complete parent result file/); assert.doesNotMatch(prompt, /Full handoff saved/);
+  assert.match(prompt, /SUMMARY_A/); assert.match(report.result, /SUMMARY_A/, 'an unarchived result stays in Activity'); assert.match(formatHandoff(report, r.get(run.id).steps[0]), /file tracking was unavailable/); assert.match(prompt, /Complete parent result file/); assert.doesNotMatch(prompt, /Full handoff saved/);
 });
 
 test('a collection deadline halts the run for recapture and rejects late file attribution', async () => {
@@ -213,7 +214,7 @@ test('overlapping parents pass only declared changes observed in Git, and preser
     assert.deepEqual(a.handoff.files, expected); assert.equal(a.handoff.summaryStatus, 'captured');
     const packet = api.calls.find(c => c[1] === 'send' && c.at(-1).includes('## Your task\n\nTASK[B]')).at(-1);
     assert.match(packet, /SUMMARY_A/); assert.doesNotMatch(packet, /sibling\.txt|never-edited\.txt|HERDR_CHANGED_FILES_/);
-    if (expected === null) assert.match(a.handoff.text, /File attribution is unavailable/);
+    if (expected === null) assert.match(a.handoff.warnings.join('\n'), /File attribution is unavailable/);
   }
 });
 

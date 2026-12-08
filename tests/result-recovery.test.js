@@ -17,7 +17,7 @@ function context() {
 function historical(runner) {
   const ids = ['map', 'setup', 'review', 'insights', 'access', 'synth'];
   const run = { id: 'accord', workflow: 'workflow', name: 'Accord analysis', folder: '/project', machine: null,
-    owner: runner.owner, lease: Date.now(), created: Date.now(), artifactStore: { folder: '/app', machine: null },
+    owner: runner.owner, created: Date.now(), artifactStore: { folder: '/app', machine: null },
     steps: ids.map((id, i) => ({ id, name: id, agent: 'codex', argv: ['codex'], prompt: 'Analyze Accord ' + id,
       upstream: i === 5 ? ids.slice(0, 5) : i ? ['map'] : [], upstreamContext: 'summary_files', timeout: 10,
       status: 'complete', attempt: 0, launched: Date.now() - 5000,
@@ -82,7 +82,7 @@ test('recover both lost audits without another send, then rerun only synthesis w
   assert.equal(queued.resultHistory[0].path, '/app/attempt-1-synth.md');
   assert.equal(queued.checkpoint, null);
   assert.equal(queued.retryContext, null);
-  assert.deepEqual(queued.checkpointHistory, [oldReport]);
+  assert.deepEqual(queued.checkpointHistory, [{ attempt: 0 }], 'history keeps where each report was saved, not its text');
   const prompt = withUpstreamContext(runner.get('accord'), queued, queued.prompt);
   for (const id of ['SETUP-1', 'SETUP-2', 'ACCESS-1', 'ACCESS-3']) assert.ok(prompt.includes(id));
   runner.tick(cx); await flush();
