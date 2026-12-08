@@ -96,6 +96,8 @@ No npm dependencies. Run the JavaScript and helper tests with Node.js 22.15 or n
 npm test
 ```
 
+To see how much context each step of a run used in Claude Code, and what filled it, run `npm run context-report -- "<workflow name or run id>"` (the latest run by default; add `--json` for raw numbers). It reads the run from Herdr's app data and each step's transcript from Claude Code's projects folder.
+
 With a running local Herdr Core, test the real transport with temporary simulated agents:
 
 ```sh

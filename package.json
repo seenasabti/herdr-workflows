@@ -7,6 +7,7 @@
     "test": "node --import ./tests/setup.js --test tests/*.test.js && python3 -m unittest discover -s tests -p '*_test.py'",
     "test:core": "node scripts/test-core-workflow.mjs",
     "sync:colors": "node scripts/sync-colors.mjs",
-    "upstream-diff": "sh scripts/upstream-diff.sh"
+    "upstream-diff": "sh scripts/upstream-diff.sh",
+    "context-report": "node scripts/context-report.mjs"
   }
 }

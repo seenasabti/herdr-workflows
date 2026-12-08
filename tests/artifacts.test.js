@@ -107,7 +107,7 @@ test('remote app-data results are written and cleaned on their owning host', asy
   reset(async (command, args, options) => { calls.push({ command, args, options }); return result({ removed: 1 }); });
   const remote = { id: 'remote-owned-run', workflow: 'remote-workflow', folder: '/project', machine: 'remote', artifactStore: { folder: '/desktop/app', machine: null },
     resultStore: { folder: '/remote/state/app', machine: 'remote' } };
-  const relative = runDirectory(remote.id, 'appdata') + '/step-abc/attempt-1-result.md';
+  const relative = runDirectory(remote.id) + '/step-abc/attempt-1-result.md';
   await saveCheckpoint(remote, { relative, text: '' }, remote.resultStore);
   assert.match(calls[0].args[1], /'--on' 'remote'/);
   assert.match(calls[0].args[1], /\/remote\/state\/app\//);
@@ -200,7 +200,7 @@ test('app-data writers stay local for remote workflows and reject paths outside 
   const relative = stepDirectory(run, { id: 'a' }) + '/attempt-1.md';
   await saveCheckpoint(run, { relative, text: 'handoff' });
   assert.match(writes[0][2], /\/app\/herdr\/data\/herdr-workflows\//); assert.doesNotMatch(writes[0][2], /'--on'/);
-  await assert.rejects(saveCheckpoint(run, { relative: runDirectory(run.id, 'appdata') + '/../project.md', text: 'unsafe' }), /outside this run/);
+  await assert.rejects(saveCheckpoint(run, { relative: runDirectory(run.id) + '/../project.md', text: 'unsafe' }), /outside this run/);
   assert.equal(writes.length, 1);
 });
 

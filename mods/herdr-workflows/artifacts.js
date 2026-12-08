@@ -1,20 +1,15 @@
 import { exec, shared, setShared, appHome } from "herdr";
 import { DELETIONS } from "./keys.js";
+import { runDirectory, stepDirectory } from "./paths.js";
 
 export const OWNERSHIP = "herdr-workflows.ownership.v1";
 export const ARTIFACT_WRITES = "herdr-workflows.artifact-writes.v1";
-function slug(value) {
-  let hash = 2166136261;
-  for (const c of String(value)) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
-  return String(value).replace(/[^a-z0-9_-]/gi, "-").slice(0, 32) + "-" + (hash >>> 0).toString(36);
-}
 // Notes and reports live in Herdr's app data on the Desktop (`artifactStore`).
 // A remote agent writes its result in its own host's state directory
 // (`resultStore`); both use the same run directory layout.
 export const newArtifactStore = () => ({ folder: appHome(), machine: null });
 export const storeFor = run => run.artifactStore ?? newArtifactStore();
-export const runDirectory = id => `data/herdr-workflows/${slug(id)}`;
-export const stepDirectory = (run, step) => `${runDirectory(run.id)}/${slug(step.id)}`;
+export { runDirectory, stepDirectory };
 export const artifactPath = (run, relative) => {
   const prefix = runDirectory(run.id) + "/";
   if (typeof relative !== "string" || !relative.startsWith(prefix) || relative.slice(prefix.length).split("/").some(part => !part || part === "." || part === "..")) {
