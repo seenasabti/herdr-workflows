@@ -147,7 +147,8 @@ printf '{"removed":%s}\\n' "$removed"
 export async function removeCreationRequests(workflowId) {
   const requestId = typeof workflowId === "string" && workflowId.startsWith("wf-") ? workflowId.slice(3) : "";
   if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(requestId)) return { removed: 0 };
-  const result = await exec("sh", ["-c", REMOVE_REQUESTS, "herdr-workflows-request-cleanup", `${appHome().replace(/[\\/]$/, "")}/data/herdr-workflows/requests`, requestId, workflowId], { timeout: 10000 });
+  const requests = `${appHome().replace(/[\\/]$/, "")}/data/herdr-workflows/requests`;
+  const result = await exec("sh", ["-c", REMOVE_REQUESTS, "herdr-workflows-request-cleanup", requests, requestId, workflowId], { timeout: 10000 });
   if (result.code !== 0) throw new Error(result.stderr || "Could not remove the workflow's creation request.");
   return JSON.parse(result.stdout.trim());
 }

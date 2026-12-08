@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validate, ordered, readySteps, completed, argvFor, isChain, reorderSteps } from '../mods/herdr-workflows/graph.js';
+import { validate, ordered, readySteps, completed, argvFor, isChain, reorderSteps, dependents } from '../mods/herdr-workflows/graph.js';
 const s = (id, upstream = [], status = 'queued') => ({ id, name: id, prompt: 'Prompt ' + id, agent: 'codex', model: '', timeout: 30, upstream, status });
 
 test('ready steps launch in saved priority and joins wait for every parent', () => {
@@ -140,4 +140,15 @@ test('the editor accepts a six-hour step and rejects longer timeouts before laun
   assert.deepEqual(validate(workflow), []);
   workflow.steps[0].timeout = 361;
   assert.match(validate(workflow).join('\n'), /timeout must be 1–360 minutes/);
+});
+
+test('dependents lists every step that waits for a step, so only those links would close a cycle', () => {
+  const steps = [s('plan'), s('build', ['plan']), s('docs', ['plan']), s('review', ['build', 'docs']), s('lint')];
+  assert.deepEqual([...dependents(steps, 'plan')].sort(), ['build', 'docs', 'review']);
+  assert.deepEqual([...dependents(steps, 'build')], ['review']);
+  assert.deepEqual([...dependents(steps, 'lint')], []);
+  // A cycle elsewhere does not mark unrelated steps.
+  const looped = [...steps, s('a', ['b']), s('b', ['a'])];
+  assert.deepEqual([...dependents(looped, 'lint')], []);
+  assert.deepEqual([...dependents(looped, 'a')], ['b']);
 });

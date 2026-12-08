@@ -10,7 +10,9 @@ const keys = (value, allowed, label) => {
   if (!object(value) || Object.keys(value).some(key => !allowed.includes(key))) fail("INVALID_REQUEST", `${label} contains unsupported fields or is not an object.`);
 };
 export function validateRequestId(id) {
-  if (typeof id !== "string" || !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(id) || ["constructor", "prototype", "__proto__"].includes(id)) fail("INVALID_REQUEST", "Request ID must be 1–48 lowercase letters, digits, underscores or hyphens.");
+  if (typeof id !== "string" || !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(id) || ["constructor", "prototype", "__proto__"].includes(id)) {
+    fail("INVALID_REQUEST", "Request ID must be 1–48 lowercase letters, digits, underscores or hyphens.");
+  }
   return id;
 }
 export const creationPaths = (home, id, delivery = id) => {
@@ -28,7 +30,9 @@ export function normalizeCreationRequest(id, request) {
   if (request.schemaVersion !== 1 || request.requestId !== id) fail("INVALID_REQUEST", "Expected schemaVersion 1 and a matching requestId.");
   keys(request.workflow, ["name", "steps"], "Workflow");
   const input = request.workflow;
-  if (typeof input.name !== "string" || input.name.length > 160 || !Array.isArray(input.steps) || input.steps.length < 1 || input.steps.length > 50) fail("INVALID_WORKFLOW", "Provide a workflow name of at most 160 characters and 1–50 steps.");
+  if (typeof input.name !== "string" || input.name.length > 160 || !Array.isArray(input.steps) || input.steps.length < 1 || input.steps.length > 50) {
+    fail("INVALID_WORKFLOW", "Provide a workflow name of at most 160 characters and 1–50 steps.");
+  }
   for (const step of input.steps) {
     keys(step, ["id", "name", "prompt", "agent", "model", "modelMode", "speed", "reasoningEffort", "upstream", "upstreamContext", "upstreamRequests", "timeout"], "Step");
     for (const [key, max] of [["id", 64], ["name", 120], ["prompt", 16000], ["agent", 80], ["model", 200], ["speed", 24], ["reasoningEffort", 24]]) {
@@ -48,7 +52,9 @@ export function normalizeCreationRequest(id, request) {
 export function planCreation(id, request, library, deletions, previous = null) {
   const definition = normalizeCreationRequest(id, request);
   if (previous) {
-    if (previous.schemaVersion !== 1 || previous.requestId !== id || previous.workflowId !== definition.id || previous.status !== "created" || !object(previous._request)) fail("INVALID_RECEIPT", "The existing creation receipt is invalid; use a new request ID.");
+    if (previous.schemaVersion !== 1 || previous.requestId !== id || previous.workflowId !== definition.id || previous.status !== "created" || !object(previous._request)) {
+      fail("INVALID_RECEIPT", "The existing creation receipt is invalid; use a new request ID.");
+    }
     if (canonical(previous._request) !== canonical(request)) fail("REQUEST_CONFLICT", "This request ID already belongs to a different workflow request.");
     return { library, changed: false, receipt: { ...previous, available: !deletions?.[previous.workflowId] && library.some(w => w.id === previous.workflowId) } };
   }

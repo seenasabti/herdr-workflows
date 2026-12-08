@@ -25,6 +25,16 @@ export function ordered(steps) {
   }
   return result;
 }
+// Every step that waits for this one, directly or through other steps.
+export function dependents(steps, id) {
+  const found = new Set([id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const s of steps) if (!found.has(s.id) && s.upstream.some(parent => found.has(parent))) { found.add(s.id); grew = true; }
+  }
+  found.delete(id);
+  return found;
+}
 export function isChain(steps) {
   const list = ordered(steps);
   return list.every((s, i) => s.upstream.length === (i ? 1 : 0) && (!i || s.upstream[0] === list[i - 1].id));
@@ -84,7 +94,9 @@ export function validate(w, agents) {
     if (agents) {
       const options = executionOptions(agents.find(a => a.key === s.agent), s.model);
       if (s.speed && !options.speeds.some(o => o.id === normalizeSpeed(s.speed))) errors.push(`${label}: selected speed is unavailable for this model. Choose Default speed or another model.`);
-      if (s.reasoningEffort && !options.efforts.some(o => o.id === s.reasoningEffort)) errors.push(`${label}: selected reasoning effort is unavailable for this model. Choose Default effort or another model.`);
+      if (s.reasoningEffort && !options.efforts.some(o => o.id === s.reasoningEffort)) {
+        errors.push(`${label}: selected reasoning effort is unavailable for this model. Choose Default effort or another model.`);
+      }
     }
     if (!(Number(s.timeout) >= 1 && Number(s.timeout) <= MAX_STEP_TIMEOUT_MINUTES)) errors.push(`${label}: timeout must be 1–${MAX_STEP_TIMEOUT_MINUTES} minutes.`);
     if (s.upstream.some(id => !ids.has(id))) errors.push(`${label}: a connection points to a missing step.`);
@@ -126,7 +138,9 @@ export function argvFor(agent, model, capability, tuning = {}) {
   const executable = argv[0].split(/[\\/]/).pop().replace(/\.exe$/, "");
   if (argv.slice(1).some(arg => /^(--resume|--continue|--session-id|--fork|--remote)(=|$)/.test(arg))
       || executable === "codex" && argv.slice(1).some(arg => ["resume", "fork", "queue"].includes(arg))
-      || executable === "claude" && argv.slice(1).includes("-c")) throw new Error("This agent’s launch command resumes an existing session. Configure a fresh-session launcher in programs.json first.");
+      || executable === "claude" && argv.slice(1).includes("-c")) {
+    throw new Error("This agent’s launch command resumes an existing session. Configure a fresh-session launcher in programs.json first.");
+  }
   if ((agent.key === "codex" || executable === "codex") && !argv.includes("--no-daemon")) argv.push("--no-daemon");
   if (model) {
     if (!capability?.modelFlag) throw new Error(`${agent.name} does not advertise a supported model argument. Select Default model.`);

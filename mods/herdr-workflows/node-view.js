@@ -112,7 +112,11 @@ export function nodeView(view, latest, height, mode = "all") {
       const scale = camera.scale, p = point(n);
       const agentName = agent?.name ?? (s.agent || "Choose an agent");
       const waitsFor = s.upstream.map(id => steps.get(id)?.name || "Missing step").join("\n  ");
-      const tooltip = `${s.name || "Unnamed step"}\n${previews.get(s.id)}\nRun order: ${n.index + 1} of ${layout.nodes.length}\n${waitsFor ? "Waits for\n  " + waitsFor : "No prerequisites"}\n${agentName} · ${model}${tuningSummary(s) ? "\n" + tuningSummary(s) : ""}${live ? "\n" + titles[live.status] : incomplete ? "\nNeeds setup" : ""}\nSelect to edit settings`;
+      const tooltip = [
+        s.name || "Unnamed step", previews.get(s.id), `Run order: ${n.index + 1} of ${layout.nodes.length}`,
+        waitsFor ? "Waits for\n  " + waitsFor : "No prerequisites", `${agentName} · ${model}`, tuningSummary(s),
+        live ? titles[live.status] : incomplete ? "Needs setup" : "", "Select to edit settings"
+      ].filter(Boolean).join("\n");
       const node = Button.new(`wf-node-${n.id}`).absolute().left(p.x).top(p.y).w(n.width * scale).h(n.height * scale).min_w(0)
         .px(11 * scale).py(5 * scale).rounded(8 * scale).flex().flex_col().items_start().justify_center().gap(3 * scale).overflow_hidden()
         .border_1().border_color(selected ? t.nodeAccent : n.invalid ? t.blocked : t.border)

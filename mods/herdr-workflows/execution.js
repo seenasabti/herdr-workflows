@@ -7,7 +7,8 @@ export function catalogModels(data) {
   return (data?.models ?? []).filter(m => m.visibility === "list").map(m => ({
     id: m.slug, name: m.display_name || m.slug,
     reasoningLevels: (m.supported_reasoning_levels ?? []).map(r => ({ id: r.effort, name: effortName(r.effort), description: r.description })),
-    speeds: (m.service_tiers?.length ? m.service_tiers : (m.additional_speed_tiers ?? []).map(id => ({ id: normalizeSpeed(id), name: speedName(id), description: "Faster processing with higher usage" })))
+    speeds: (m.service_tiers?.length ? m.service_tiers
+      : (m.additional_speed_tiers ?? []).map(id => ({ id: normalizeSpeed(id), name: speedName(id), description: "Faster processing with higher usage" })))
       .map(t => ({ id: normalizeSpeed(t.id), name: t.name || speedName(t.id), description: t.description })),
     defaultReasoning: m.default_reasoning_level
   }));
@@ -49,7 +50,8 @@ export function executionOptions(agent, model = "") {
   const efforts = selected?.reasoningLevels ?? (model ? [] : common("reasoningLevels"));
   const speeds = selected?.speeds ?? (model ? [] : common("speeds"));
   return {
-    speeds: [...defaults.speeds, { id: "default", name: "Standard", description: "Use standard processing" }, ...speeds.filter(t => t.id !== "default" && (t.id !== "priority" || agent.fastFeature) && (t.id !== "ultrafast" || agent.ultrafastFeature))],
+    speeds: [...defaults.speeds, { id: "default", name: "Standard", description: "Use standard processing" },
+      ...speeds.filter(t => t.id !== "default" && (t.id !== "priority" || agent.fastFeature) && (t.id !== "ultrafast" || agent.ultrafastFeature))],
     efforts: [...defaults.efforts, ...efforts]
   };
 }
