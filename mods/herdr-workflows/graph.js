@@ -14,6 +14,18 @@ export function step(agent = "") {
 export function workflow(agent = "") {
   return { id: uid(), name: "Untitled workflow", steps: [step(agent)] };
 }
+// An editable example. Each step's result reaches the steps that wait for
+// it, so nothing is written into the project except the change itself.
+export function starterWorkflow(agent = "") {
+  const [plan, build, review] = [
+    ["Plan", "TL;DR: Plan the change before anyone edits code.\n\nInspect the project and write a concise implementation plan: the changes needed, the files involved and how to verify them. Do not edit files."],
+    ["Build", "TL;DR: Implement the plan and check it.\n\nFollow the plan from the Plan step. Make the changes, run the relevant checks, and report what changed and what the checks showed."],
+    ["Review", "TL;DR: Review the change against the plan.\n\nCompare the Build step’s changes with the plan. Check correctness and edge cases in the diff, and report any remaining issues, most important first."]
+  ].map(([name, prompt]) => ({ ...step(agent), name, prompt }));
+  build.upstream = [plan.id];
+  review.upstream = [plan.id, build.id];
+  return { id: uid(), name: "Plan, build, review", steps: [plan, build, review] };
+}
 export function ordered(steps) {
   const result = [], done = new Set();
   while (result.length < steps.length) {

@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, v_resizable, resizable_panel, ScrollHandle, InputState, TextareaState } from "gpui-base";
 import { shared, setShared, spaces, checking, nextCommand, focused, props } from "herdr";
-import { copy, uid, step, workflow, validate, ordered, reorderSteps, restoreRemovedStep } from "./graph.js";
+import { copy, uid, step, workflow, starterWorkflow, validate, ordered, reorderSteps, restoreRemovedStep } from "./graph.js";
 import { statusIs, UNFINISHED } from "./status.js";
 import { Runner } from "./runner.js";
 import { RUNS, CAPS, LIBRARY, DRAFT } from "./keys.js";
@@ -123,16 +123,7 @@ export default class Workflows extends View {
   keepDraft() { if (!this.runner.deletion(this.w.id) && (this.w.steps.length || this.w.name !== "Untitled workflow")) this.save(); }
   newWorkflow() { this.keepDraft(); this.load(workflow(this.agents[0]?.key)); this.mode = "edit"; this.library = false; }
   starter() {
-    this.keepDraft();
-    const w = workflow(this.agents[0]?.key);
-    w.name = "Plan, build, review";
-    w.steps = [
-      ["Plan", "Inspect the project and create a concise implementation plan in WORKFLOW_PLAN.md. Include the changes needed and how to verify them."],
-      ["Build", "Read WORKFLOW_PLAN.md, inspect the project, and implement the plan. Run the relevant checks and record your changes and results in WORKFLOW_RESULT.md."],
-      ["Review", "Read WORKFLOW_PLAN.md and WORKFLOW_RESULT.md. Review the files and diff, check correctness and edge cases, and report any remaining issues."]
-    ].map(([name, prompt], i) => ({ ...step(this.agents[0]?.key), name, prompt }));
-    w.steps.forEach((s, i) => { s.upstream = i ? [w.steps[i - 1].id] : []; });
-    this.load(w); this.mode = "edit"; this.library = false;
+    this.keepDraft(); this.load(starterWorkflow(this.agents[0]?.key)); this.mode = "edit"; this.library = false;
   }
   addStep(independent = false) {
     const s = step(this.w.steps.find(x => x.id === this.selected)?.agent || this.agents[0]?.key);

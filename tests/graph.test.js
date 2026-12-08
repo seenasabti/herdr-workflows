@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validate, ordered, readySteps, completed, argvFor, isChain, reorderSteps, dependents } from '../mods/herdr-workflows/graph.js';
+import { validate, ordered, readySteps, completed, argvFor, isChain, reorderSteps, dependents, starterWorkflow } from '../mods/herdr-workflows/graph.js';
 const s = (id, upstream = [], status = 'queued') => ({ id, name: id, prompt: 'Prompt ' + id, agent: 'codex', model: '', timeout: 30, upstream, status });
 
 test('ready steps launch in saved priority and joins wait for every parent', () => {
@@ -151,4 +151,16 @@ test('dependents lists every step that waits for a step, so only those links wou
   const looped = [...steps, s('a', ['b']), s('b', ['a'])];
   assert.deepEqual([...dependents(looped, 'lint')], []);
   assert.deepEqual([...dependents(looped, 'a')], ['b']);
+});
+
+test('the starter passes results between steps instead of writing files into the project', () => {
+  const w = starterWorkflow('codex'), [plan, build, review] = w.steps;
+  assert.deepEqual(validate(w, [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'] }]), []);
+  assert.deepEqual([plan.upstream, build.upstream, review.upstream], [[], [plan.id], [plan.id, build.id]]);
+  for (const s of w.steps) {
+    assert.match(s.prompt, /^TL;DR: /);
+    assert.doesNotMatch(s.prompt, /\.md\b/, 'no hand-off files in the project');
+    assert.equal(s.upstreamContext, 'summary_files');
+  }
+  assert.notEqual(starterWorkflow('codex').steps[0].id, plan.id, 'each starter has fresh ids');
 });
