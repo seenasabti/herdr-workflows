@@ -6,7 +6,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { reset, setKnownAgents } = await import('./herdr-stub.js');
-const { discover } = await import('../mods/herdr-workflows/runner.js');
+const { discover } = await import('../mods/herdr-workflows/discovery.js');
 
 const help = text => ({ code: 0, stdout: text, stderr: '' });
 

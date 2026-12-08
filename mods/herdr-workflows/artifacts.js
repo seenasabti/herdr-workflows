@@ -1,8 +1,8 @@
 import { exec, shared, setShared, appHome } from "herdr";
+import { DELETIONS } from "./keys.js";
 
 export const OWNERSHIP = "herdr-workflows.ownership.v1";
 export const ARTIFACT_WRITES = "herdr-workflows.artifact-writes.v1";
-const DELETIONS = "herdr-workflows.deletions.v1";
 function slug(value) {
   let hash = 2166136261;
   for (const c of String(value)) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);

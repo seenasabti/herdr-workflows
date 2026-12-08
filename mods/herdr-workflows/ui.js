@@ -1,6 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Button } from "gpui-base";
 import { theme as herdrTheme } from "herdr";
+import { STATUS } from "./status.js";
 
 // Orange nodes and neutral actions are scoped to the Workflows panel.
 export function workflowTheme() {
@@ -9,7 +10,7 @@ export function workflowTheme() {
     nodeAccent: "#fab387", nodeAccentForeground: "#11111b" };
 }
 
-export const titles = { paused: "Paused", queued: "Queued", launching: "Starting", submitting: "Starting", running: "Running", needs_input: "Needs input", result_missing: "Result missing", saving_context: "Saving handoff", timing_out: "Saving & stopping", complete: "Complete", failed: "Failed", timeout: "Timed out", cancelled: "Cancelled", cancelling: "Stopping" };
+export const titles = Object.fromEntries(Object.entries(STATUS).map(([status, { title }]) => [status, title]));
 
 export { promptPreviews } from "./prompt-preview.js";
 
@@ -19,13 +20,10 @@ export function tint(base, color, amount = 0.12) {
 }
 export const icon = (name, size = 15) => svg(`mods/herdr-workflows/icons/${name}.svg`).size(size).flex_none();
 export function colorFor(status) {
-  const t = workflowTheme();
-  return ["failed", "timeout", "timing_out", "needs_input", "result_missing"].includes(status) ? t.blocked
-    : status === "complete" ? t.done : ["running", "launching", "submitting", "saving_context"].includes(status) ? t.working : t.muted;
+  return workflowTheme()[STATUS[status]?.tone ?? "muted"];
 }
 export function statusIcon(status, size = 13) {
-  const name = status === "complete" ? "check" : ["failed", "needs_input", "result_missing", "timeout"].includes(status) ? "alert"
-    : ["running", "launching", "submitting", "saving_context", "timing_out", "cancelling"].includes(status) ? "spinner" : status === "paused" ? "pause" : status === "cancelled" ? "stop" : "clock";
+  const name = STATUS[status]?.icon ?? "clock";
   return icon(name, size).text_color(colorFor(status)).when(name === "spinner", el => el.spin(1000));
 }
 export function badge(status, label = titles[status]) {

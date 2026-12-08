@@ -1,12 +1,12 @@
 import { applyExecutionArgs, executionOptions, normalizeSpeed } from "./execution.js";
 import { dependencyMode, dependencyRequest, requestError, setDependencyRequest, setUpstream } from "./dependencies.js";
+import { statusIs, UNFINISHED } from "./status.js";
 export const MAX_STEP_TIMEOUT_MINUTES = 360;
 export const copy = x => JSON.parse(JSON.stringify(x));
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-export const activeStates = ["queued", "launching", "submitting", "running", "needs_input", "saving_context", "result_missing", "timing_out", "cancelling"];
 export function hasUnfinishedRun(runs, workflow, space, exceptId) {
   return runs.some(r => r.id !== exceptId && r.workflow === workflow && r.space === space && !r.cancelled
-    && r.steps.some(s => activeStates.includes(s.status) || ["failed", "timeout"].includes(s.status)));
+    && r.steps.some(s => UNFINISHED.includes(s.status)));
 }
 export function step(agent = "") {
   return { id: uid(), name: "New step", prompt: "", agent, model: "", speed: "", reasoningEffort: "", upstream: [], upstreamContext: "summary_files", timeout: 30 };
@@ -101,13 +101,13 @@ export function validate(w, agents) {
   return errors;
 }
 export const MAX_PARALLEL_STEPS = 4;
-export const occupiesSlot = step => ["launching", "submitting", "running", "needs_input", "saving_context"].includes(step.status);
-const haltScheduling = ["failed", "result_missing", "timing_out", "timeout", "cancelling"];
+export const occupiesSlot = step => statusIs(step.status, "slot");
 export function canPauseRun(run) {
   return !run.cancelled && !run.deleting && run.steps.some(s => s.status === "queued");
 }
 function availableSlots(run) {
-  if (run.paused || run.cancelled || run.deleting || run.steps.some(s => haltScheduling.includes(s.status) || s.status === "saving_context" && s.recaptureBaseline)) return 0;
+  // A recapture holds new launches like the missing result it replaces.
+  if (run.paused || run.cancelled || run.deleting || run.steps.some(s => statusIs(s.status, "halts") || s.status === "saving_context" && s.recaptureBaseline)) return 0;
   const occupied = run.steps.filter(occupiesSlot).length;
   return Math.max(0, MAX_PARALLEL_STEPS - occupied);
 }

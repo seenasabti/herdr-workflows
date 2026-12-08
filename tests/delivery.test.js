@@ -146,6 +146,14 @@ for (const [label, response] of [
   assert.equal(f.runner.get(f.run.id).steps[0].status, 'failed');
 });
 
+test('a delivery error that only mentions "blocked" fails the step instead of waiting for input', async () => {
+  const f = fixture({ send: () => rejected('stderr', { kind: 'delivery_failed', message: 'Outbound connection blocked by the proxy', hint: 'Inspect the terminal' }) });
+  f.runner.tick(f.cx); await f.flush();
+  assert.equal(f.counts().sends, 1);
+  assert.equal(f.runner.get(f.run.id).steps[0].status, 'failed');
+  assert.match(f.runner.get(f.run.id).steps[0].detail, /^Outbound connection blocked by the proxy\n/);
+});
+
 test('a lost send response is treated as ambiguous even if its exception text looks retryable', async () => {
   const f = fixture({ send: () => { throw new Error('status_mismatch: nothing was typed; connection timed out'); } });
   f.runner.tick(f.cx); await f.flush();

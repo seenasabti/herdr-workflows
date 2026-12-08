@@ -1,9 +1,9 @@
 import { appHome, readTextFile, writeTextFile, shared, setShared } from "herdr";
 import { normalizeWorkflowImport } from "./import.js";
 import { validate } from "./graph.js";
+import { LIBRARY, DELETIONS } from "./keys.js";
 
 export const MAX_REQUEST_CHARS = 200000;
-const LIBRARY = "herdr-workflows.library.v1", DELETIONS = "herdr-workflows.deletions.v1";
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
 const keys = (value, allowed, label) => {

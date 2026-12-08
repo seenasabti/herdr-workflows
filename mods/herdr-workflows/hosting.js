@@ -1,6 +1,6 @@
 import { shared, setShared, openOverlay, closeOverlay, run, layout } from "herdr";
 import { copy, uid } from "./graph.js";
-import { DRAFT } from "./runner.js";
+import { DRAFT } from "./keys.js";
 
 export const HOST = "herdr-workflows.panel-host.v1", EDITOR = "herdr-workflows.graph-editor.v1", CAMERA = "herdr-workflows.graph-camera.v1";
 export const MAXIMIZED = "herdr-workflows.graph-maximized.v1";

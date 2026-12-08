@@ -1,9 +1,12 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, v_resizable, resizable_panel, Button, Popover, ScrollHandle, Input, InputState, Textarea, TextareaState } from "gpui-base";
 import { shared, setShared, spaces, run, checking, nextCommand, readTextFile, appHome, focused, props } from "herdr";
-import { MAX_STEP_TIMEOUT_MINUTES, copy, uid, step, workflow, validate, ordered, isChain, reorderSteps, restoreRemovedStep, activeStates, hasUnfinishedRun, canPauseRun } from "./graph.js";
+import { MAX_STEP_TIMEOUT_MINUTES, copy, uid, step, workflow, validate, ordered, isChain, reorderSteps, restoreRemovedStep, hasUnfinishedRun, canPauseRun } from "./graph.js";
+import { statusIs, UNFINISHED } from "./status.js";
 import { executionOptions, normalizeSpeed, tuningSummary } from "./execution.js";
-import { Runner, RUNS, CAPS, LIBRARY, DRAFT, discover } from "./runner.js";
+import { Runner } from "./runner.js";
+import { RUNS, CAPS, LIBRARY, DRAFT } from "./keys.js";
+import { discover } from "./discovery.js";
 import { workflowTheme, titles, icon, tint, colorFor, statusIcon, badge, button, label, hint, section, runStatus, promptPreviews } from "./ui.js";
 import { nodeView, zoomGraph, fitGraph } from "./node-view.js";
 import { CONTEXT_OPTIONS, contextMode, contextParents, formatHandoff } from "./context.js";
@@ -616,7 +619,7 @@ export default class Workflows extends View {
       glyph: "trash", kind: "danger", small: true, disabled: Boolean(deletion && deletion.state !== "failed"),
       hint: "Delete workflow and all of its runs, agents and generated notes"
     });
-    return v_flex().min_w(0).flex_none().rounded(10).border_1().border_color(["needs_input", "result_missing", "failed", "timing_out", "timeout"].includes(status) ? tint(t.border, t.blocked, 0.4) : t.border).bg(t.surface)
+    return v_flex().min_w(0).flex_none().rounded(10).border_1().border_color(statusIs(status, "attention") ? tint(t.border, t.blocked, 0.4) : t.border).bg(t.surface)
       .child(h_flex().items_start().min_w(0)
         .child(Button.new(`wf-run-${r.id}`).flex_1().min_w(0).p(12).gap(9).flex().items_start().rounded(9).text_color(t.foreground)
         .hover(el => el.bg(t.hover)).focus(el => el.bg(t.hover)).accessibility_label(`${r.name}: ${status}. ${expanded ? "Collapse" : "Expand"} run`)
@@ -642,7 +645,7 @@ export default class Workflows extends View {
           .child(deleteButton.ml_auto()))
         .when(Boolean(r.cancelError), el => el.child(div().p(8).rounded(7).bg(tint(t.surface, t.blocked, 0.08)).text_color(t.blocked).text_size(11).child(r.cancelError)))
         .children(ordered(r.steps).map((s, i) => {
-          const attention = ["needs_input", "result_missing", "failed", "timing_out", "timeout"].includes(s.status);
+          const attention = statusIs(s.status, "attention");
           const reportKey = `${r.id}/${s.id}`, progress = s.checkpoint ?? s.retryContext;
           const resultText = s.handoff && this.expandedReports[reportKey + "/handoff"] ? this.reportText(s.handoff, s, cx) : "";
           const exists = this.tabExists(s, r);
@@ -712,7 +715,7 @@ export default class Workflows extends View {
   footer(active, latest) {
     const t = workflowTheme(), errors = validate(this.w, this.agents);
     const deletion = this.runner.deletion(this.w.id);
-    const unfinished = latest && !latest.cancelled && latest.steps.some(s => activeStates.includes(s.status) || ["failed", "timeout"].includes(s.status));
+    const unfinished = latest && !latest.cancelled && latest.steps.some(s => UNFINISHED.includes(s.status));
     if (this.mode === "runs") return h_flex().h(48).px(12).py(8).gap(10).items_center().flex_none().border_t_1().border_color(t.border)
       .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).tooltip("Runs continue with this panel closed.").child("Runs keep going"))
       .child(button("back-build", "Back to builder", () => { this.mode = "edit"; }, { glyph: "step", small: true }).h(30));
@@ -758,7 +761,7 @@ export default class Workflows extends View {
     if (this.error) children.push(this.notice(this.error, () => { this.error = null; }, "Dismiss", true));
     if (this.agentError) children.push(this.notice("Could not load agents. Check the machine’s connection and try again.", cx => this.refresh(cx), "Retry", true));
     if (this.removed && this.mode === "edit" && this.notices.visible("step-removed", this.removed, cx)) children.push(this.notice("Step removed", () => this.undoRemove(), "Undo"));
-    if (this.reorderUndo && this.mode === "edit" && this.notices.visible("step-moved", this.reorderUndo, cx)) children.push(this.notice(all.some(r => r.workflow === this.w.id && !r.cancelled && r.steps.some(s => activeStates.includes(s.status))) ? "Step moved. Applies to the next run." : "Step moved", () => this.undoReorder(), "Undo"));
+    if (this.reorderUndo && this.mode === "edit" && this.notices.visible("step-moved", this.reorderUndo, cx)) children.push(this.notice(all.some(r => r.workflow === this.w.id && !r.cancelled && r.steps.some(s => statusIs(s.status, "active"))) ? "Step moved. Applies to the next run." : "Step moved", () => this.undoReorder(), "Undo"));
     if (this.mode === "edit" && serious.length && !this.error) children.push(this.notice(serious.join("\n"), () => { this.connections = true; }, "Edit", true));
     children.push(this.mode === "edit" ? this.settings() : this.runs(cx), div().h(1).flex_none());
     this.detailsEnd = children.length - 1;
