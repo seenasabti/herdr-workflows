@@ -100,7 +100,6 @@ export function validate(w, agents) {
   if (w.steps.some(visit)) errors.push("Cycle detected. Remove a connection before running.");
   return errors;
 }
-// Run snapshots predating concurrent scheduling retain one execution slot.
 export const MAX_PARALLEL_STEPS = 4;
 export const occupiesSlot = step => ["launching", "submitting", "running", "needs_input", "saving_context"].includes(step.status);
 const haltScheduling = ["failed", "result_missing", "timing_out", "timeout", "cancelling"];
@@ -110,21 +109,17 @@ export function canPauseRun(run) {
 function availableSlots(run) {
   if (run.paused || run.cancelled || run.deleting || run.steps.some(s => haltScheduling.includes(s.status) || s.status === "saving_context" && s.recaptureBaseline)) return 0;
   const occupied = run.steps.filter(occupiesSlot).length;
-  return Math.max(0, (run.maxParallelSteps ?? 1) - occupied);
+  return Math.max(0, MAX_PARALLEL_STEPS - occupied);
 }
 function parentsReady(run, step) {
   return step.status === "queued" && step.upstream.every(id => {
     const parent = run.steps.find(p => p.id === id);
-    return parent?.status === "complete" && (run.captureResults !== true || dependencyMode(step, id) !== "summary_files" || parent.handoff?.summaryStatus === "captured");
+    return parent?.status === "complete" && (dependencyMode(step, id) !== "summary_files" || parent.handoff?.summaryStatus === "captured");
   });
 }
 export function readySteps(run) {
   const slots = availableSlots(run);
   return slots ? run.steps.filter(step => parentsReady(run, step)).slice(0, slots) : [];
-}
-// The single-step query preserves the original blocked/no-candidate distinction.
-export function ready(run) {
-  return availableSlots(run) ? run.steps.find(step => parentsReady(run, step)) : null;
 }
 export function argvFor(agent, model, capability, tuning = {}) {
   let argv = [...agent.run];

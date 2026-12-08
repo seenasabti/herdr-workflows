@@ -5,7 +5,7 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
   return next(specifier, context);
 } });
-const { reset, files, saveAgentResult, setFileReader } = await import('./herdr-stub.js');
+const { reset, files, saveAgentResult, setFileReader, sentPrompt } = await import('./herdr-stub.js');
 const { Runner } = await import('../mods/herdr-workflows/runner.js');
 const { CHECKPOINT_GRACE } = await import('../mods/herdr-workflows/checkpoint.js');
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'], modelFlag: '--model' }];
@@ -175,7 +175,7 @@ test('a late timeout result survives a failed archive write and reaches the retr
   api.failWrite = false; setFileReader(null);
   r.retry(run.id, 'a', cx); await flush();
   r.tick(cx); await flush();
-  assert.match(r.get(run.id).steps[0].submittedPrompt, /Remaining: inspect/);
+  assert.match(sentPrompt(r.get(run.id).steps[0].terminal), /Remaining: inspect/);
 });
 
 test('deadline watchdog kills an agent even while the handoff request is still pending', async t => {

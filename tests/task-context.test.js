@@ -32,7 +32,7 @@ test('a join names its direct prerequisites and consumers without leaking siblin
   assert.match(prompt, /"admin" \("Title admin"\), "reviewer" \("Title reviewer"\)/);
   assert.match(prompt, /Steps that depend on this result: "publish" \("Title publish"\)/);
   assert.match(prompt, /Machine: "remote-mac"/);
-  assert.match(prompt, /transitive ancestors and independent steps are not included/);
+  assert.match(prompt, /Each direct parent can leave a note specific to your task/);
   for (const other of steps.filter(s => s !== own)) assert.ok(!prompt.includes(other.prompt));
   assert.doesNotMatch(prompt, /Title discovery|Title unrelated/);
 });
@@ -102,9 +102,9 @@ test('runner submits the packet from the frozen run to each fresh terminal and s
   assert.notEqual(sends[0].at(-2), sends[1].at(-2));
   const final = runner.get(run.id);
   for (let i = 0; i < final.steps.length; i++) {
-    assert.equal(sends[i].at(-1), final.steps[i].submittedPrompt);
-    assert.match(final.steps[i].submittedPrompt, /may spawn subagents/);
-    assert.match(final.steps[i].submittedPrompt, /Only you publish the workflow handoff/);
+    assert.equal(final.steps[i].submittedPrompt, undefined, 'the delivered packet is not kept in shared state');
+    assert.match(sends[i].at(-1), /may spawn subagents/);
+    assert.match(sends[i].at(-1), /Only you publish the workflow handoff/);
     assert.match(sends[i].at(-1), /Workflow: "Original workflow"/);
     assert.doesNotMatch(sends[i].at(-1), /Edited afterwards|Changed title/);
     assert.ok(sends[i].at(-1).includes(final.steps[i].prompt));

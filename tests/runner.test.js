@@ -6,7 +6,7 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
   return next(specifier, context);
 } });
-const { reset, state, setMachines, saveAgentResult } = await import('./herdr-stub.js');
+const { reset, state, setMachines, saveAgentResult, sentPrompt } = await import('./herdr-stub.js');
 const { Runner, RUNS, LIBRARY, DRAFT, DELETIONS } = await import('../mods/herdr-workflows/runner.js');
 const { reorderSteps } = await import('../mods/herdr-workflows/graph.js');
 const { resultFileLocation } = await import('../mods/herdr-workflows/result-file.js');
@@ -50,7 +50,7 @@ test('runner waits for readiness, captures a Claude step, and launches its Codex
   assert.equal(r.get(run.id).steps[0].handoff.resultSource.path, firstLocation.path);
   const firstSend = calls.find(x => x[1] === 'send');
   assert.equal(firstSend.at(-2), 't1');
-  assert.equal(firstSend.at(-1), r.get(run.id).steps[0].submittedPrompt);
+  assert.equal(firstSend.at(-1), sentPrompt(r.get(run.id).steps[0].terminal));
   assert.match(firstSend.at(-1), /## Your task\n\nONLY a(?:\n|$)/);
   assert.ok(calls.findIndex(x => x[1] === 'wait') < calls.findIndex(x => x[1] === 'send'));
   r.tick(cx); r.tick(cx); await flush(); r.tick(cx); await flush();

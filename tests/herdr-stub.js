@@ -4,12 +4,16 @@ export const uiActions = [];
 export let handler = async () => { throw new Error('Unexpected exec'); };
 const defaultLayout = () => ({ id: 'panel', hidden: false, children: [{ id: 'panel-body', active: 'herdr-workflows' }] });
 let terminalSnapshot = [], machineSnapshot = [{ name: null, layout: 'ready' }], layoutSnapshot = defaultLayout(), fileReader = null, agentList = [], appHomeFolder = '/app/herdr';
+// The latest prompt Core was asked to deliver to each terminal.
+export const sent = new Map();
+export const sentPrompt = terminal => sent.get(terminal);
 export function reset(h, { coreChildWait = false } = {}) {
-  state.clear(); files.clear(); uiActions.length = 0;
+  state.clear(); files.clear(); uiActions.length = 0; sent.clear();
   const latest = new Map();
   const checkingParent = new Set();
   const response = data => ({ code: 0, stdout: JSON.stringify(data), stderr: '' });
   handler = async (cmd, args, options) => {
+    if (cmd === 'hc' && args[0] === 'send') sent.set(args.at(-2), args.at(-1));
     if (coreChildWait || cmd !== 'hc') return h(cmd, args, options);
     if (args[0] === 'wait' && args.includes('--children')) {
       checkingParent.add(args[1]);

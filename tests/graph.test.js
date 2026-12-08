@@ -1,22 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validate, ordered, ready, readySteps, MAX_PARALLEL_STEPS, completed, argvFor, isChain, reorderSteps } from '../mods/herdr-workflows/graph.js';
+import { validate, ordered, readySteps, completed, argvFor, isChain, reorderSteps } from '../mods/herdr-workflows/graph.js';
 const s = (id, upstream = [], status = 'queued') => ({ id, name: id, prompt: 'Prompt ' + id, agent: 'codex', model: '', timeout: 30, upstream, status });
 
-test('legacy runs retain sequential execution and joins wait for every parent', () => {
+test('ready steps launch in saved priority and joins wait for every parent', () => {
   const run = { steps: [s('join', ['left', 'right']), s('right', ['root']), s('root'), s('left', ['root'])] };
-  assert.equal(ready(run).id, 'root');
-  run.steps[2].status = 'running'; assert.equal(ready(run), null);
-  run.steps[2].status = 'complete'; assert.equal(ready(run).id, 'right');
-  run.steps[1].status = 'complete'; assert.equal(ready(run).id, 'left');
-  run.steps[3].status = 'complete'; assert.equal(ready(run).id, 'join');
+  const ids = () => readySteps(run).map(step => step.id);
+  assert.deepEqual(ids(), ['root']);
+  run.steps[2].status = 'running'; assert.deepEqual(ids(), []);
+  run.steps[2].status = 'complete'; assert.deepEqual(ids(), ['right', 'left']);
+  run.steps[1].status = 'complete'; run.steps[3].status = 'running'; assert.deepEqual(ids(), []);
+  run.steps[3].status = 'complete'; assert.deepEqual(ids(), ['join']);
   assert.equal(ordered(run.steps)[0].id, 'root');
 });
 test('blocked, failed, timed out and cancelled runs never launch dependents', () => {
   for (const status of ['needs_input', 'failed', 'saving_context', 'timing_out', 'timeout', 'submitting', 'launching', 'cancelling']) {
-    assert.equal(ready({ steps: [s('a', [], status), s('b', ['a'])] }), null);
+    assert.deepEqual(readySteps({ steps: [s('a', [], status), s('b', ['a'])] }), []);
   }
-  assert.equal(ready({ cancelled: true, steps: [s('a')] }), null);
+  assert.deepEqual(readySteps({ cancelled: true, steps: [s('a')] }), []);
 });
 test('validation rejects cycles, dangling edges, missing settings and bad timeouts', () => {
   const steps = [s('a', ['b']), s('b', ['a'])];
@@ -75,13 +76,13 @@ test('independent step order determines priority without introducing connections
   const moved = reorderSteps([s('a'), s('b'), s('c')], 'c', 0);
   assert.deepEqual(moved.map(s => s.id), ['c', 'a', 'b']);
   assert.ok(moved.every(s => !s.upstream.length));
-  assert.equal(ready({ steps: moved }).id, 'c');
+  assert.equal(readySteps({ steps: moved })[0].id, 'c');
 });
 
 test('display order matches sequential scheduling when a child is prioritized before another root', () => {
   const steps = [s('a'), s('child', ['a']), s('independent')];
   const displayed = ordered(steps).map(s => s.id), actual = [];
-  for (let next = ready({ steps }); next; next = ready({ steps })) { actual.push(next.id); next.status = 'complete'; }
+  for (let next = readySteps({ steps })[0]; next; next = readySteps({ steps })[0]) { actual.push(next.id); next.status = 'complete'; }
   assert.deepEqual(displayed, ['a', 'child', 'independent']); assert.deepEqual(displayed, actual);
 });
 
@@ -97,7 +98,7 @@ test('reordering handles boundaries and refuses broken graphs', () => {
 test('ready branches fill free slots by saved priority, including while a sibling needs input', () => {
   const steps = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => s(id));
   const join = { ...s('join', ['a', 'b']), upstreamContext: 'summary_files' };
-  const run = { maxParallelSteps: MAX_PARALLEL_STEPS, captureResults: true, steps: [join, ...steps] };
+  const run = { steps: [join, ...steps] };
   const readyIds = () => readySteps(run).map(step => step.id);
   assert.deepEqual(readyIds(), ['a', 'b', 'c', 'd']);
   ['running', 'needs_input', 'submitting', 'saving_context'].forEach((status, i) => { steps[i].status = status; });
@@ -112,14 +113,12 @@ test('ready branches fill free slots by saved priority, including while a siblin
     steps[3].status = status;
     assert.deepEqual(readyIds(), []);
   }
-  steps[3].status = 'complete'; delete run.maxParallelSteps;
-  assert.deepEqual(readyIds(), [], 'an old run retains its single occupied slot');
 });
 
 test('a wait-only parent must finish, and an explicit evidence request requires a captured result', () => {
   const audit = s('audit'), build = s('build');
   const release = { ...s('release', ['audit', 'build']), upstreamContext: 'off', upstreamRequests: { audit: 'Test names?', build: null } };
-  const run = { captureResults: true, steps: [audit, build, release] };
+  const run = { steps: [audit, build, release] };
   audit.status = 'complete'; build.status = 'complete';
   assert.deepEqual(readySteps(run), []);
   audit.handoff = { summaryStatus: 'captured' }; build.status = 'running';

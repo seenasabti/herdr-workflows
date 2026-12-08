@@ -10,7 +10,7 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'herdr') return { url: new URL('./herdr-stub.js', import.meta.url).href, shortCircuit: true };
   return next(specifier, context);
 } });
-const { reset, files, saveAgentResult, setFileReader } = await import('./herdr-stub.js');
+const { reset, files, saveAgentResult, setFileReader, sentPrompt } = await import('./herdr-stub.js');
 const { Runner } = await import('../mods/herdr-workflows/runner.js');
 const { snapshotWorktree, changedFiles, contextMode, withUpstreamContext } = await import('../mods/herdr-workflows/context.js');
 const result = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
@@ -36,7 +36,6 @@ test('Git snapshots attribute edits to already dirty files, additions, deletions
   const run = { folder, machine: null }, before = await snapshotWorktree(run);
   await writeFile(join(folder, 'dirty.txt'), 'agent edit during this step\n'); await unlink(join(folder, 'delete.txt'));
   await writeFile(join(folder, 'notes space ☃.txt'), 'created by the step\n'); await writeFile(join(folder, 'image.bin'), Buffer.from([0, 1, 2, 255]));
-  await mkdir(join(folder, '.herdr/workflows/report'), { recursive: true }); await writeFile(join(folder, '.herdr/workflows/report/generated.md'), 'generated report');
   await git(['add', '-A']); await git(['-c', 'user.name=Workflow test', '-c', 'user.email=workflow@example.invalid', 'commit', '-qm', 'step work']);
   const after = await snapshotWorktree(run), delta = changedFiles(before, after);
   assert.deepEqual(delta, [
@@ -240,7 +239,7 @@ test('recapture attributes a late file declaration against the original overlapp
   assert.deepEqual(recovered.handoff.files, [{ path: 'A.txt', change: 'added' }]);
   assert.doesNotMatch(recovered.handoff.warnings.join('\n'), /attribution is unavailable/);
   await finish(runner, run.id, ctx);
-  const packet = runner.get(run.id).steps[2].submittedPrompt;
+  const packet = sentPrompt(runner.get(run.id).steps[2].terminal);
   assert.match(packet, /A\.txt/);
   assert.doesNotMatch(packet, /sibling\.txt|later-edit\.txt|SUMMARY_A:/);
 });

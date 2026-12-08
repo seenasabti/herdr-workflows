@@ -2,12 +2,12 @@ import { exec, spaces, focused, panes, shared, setShared, terminals, machines, c
 import { copy, uid, occupiesSlot, readySteps, MAX_PARALLEL_STEPS, validate, argvFor, completed, activeStates, hasUnfinishedRun, canPauseRun } from "./graph.js";
 import { catalogModels, configuredModel, codexSubagentFeature, claudeEfforts, claudeCatalogModels } from "./execution.js";
 import { CHECKPOINT_GRACE, newCheckpoint, captureProgress, saveCheckpoint, handoffPrompt, readHandoff, retryPrompt } from "./checkpoint.js";
-import { contextMode, needsHandoff, needsFileTracking, snapshotWorktree, handoffInstruction, collectStepHandoff, fallbackHandoff, formatHandoff, withUpstreamContext } from "./context.js";
+import { contextMode, needsFileTracking, snapshotWorktree, handoffInstruction, collectStepHandoff, fallbackHandoff, formatHandoff, withUpstreamContext } from "./context.js";
 import { dependencyMode } from "./dependencies.js";
 import { OWNERSHIP, newArtifactStore, rememberArtifacts, artifactLocations, pendingArtifactWrites, removeArtifactNotes, removeCreationRequests } from "./artifacts.js";
-import { labelKeys, workflowLabel } from "./identity.js";
+import { label, workflowLabel } from "./identity.js";
 import { withTaskContext } from "./task-context.js";
-import { FILE_RESULT_PROTOCOL, usesResultFiles, resolveResultStore, prepareResultFile } from "./result-file.js";
+import { resolveResultStore, prepareResultFile } from "./result-file.js";
 
 export const RUNS = "herdr-workflows.runs.v1";
 export const CAPS = "herdr-workflows.agents.v1";
@@ -192,11 +192,6 @@ export class Runner {
     const folder = (f?.space === space.id ? f.cwd : null) || panes().find(p => space.tabs.some(t => t.id === p.tab) && p.cwd)?.cwd || space.folder;
     if (!folder) throw new Error("Open a terminal in the intended worktree first.");
     const r = { id: uid(), workflow: w.id, name: w.name, space: space.id, spaceName: space.name, machine: space.machine, folder, created: Date.now(), updated: Date.now(), owner: this.owner, lease: Date.now(), steps: w.steps.map(s => ({ ...copy(s), upstreamContext: contextMode(s), argv: argvFor(agents.find(a => a.key === s.agent), s.model, agents.find(a => a.key === s.agent), s), status: "queued", attempt: 0 })) };
-    r.maxParallelSteps = MAX_PARALLEL_STEPS;
-    r.stepDelegation = true;
-    r.captureResults = true;
-    r.resultProtocol = FILE_RESULT_PROTOCOL;
-    r.recipientHandoffs = true;
     r.artifactStore = newArtifactStore(); rememberArtifacts(r);
     this.save(r); return r;
   }
@@ -229,7 +224,7 @@ export class Runner {
             report.text = formatHandoff(report, s); this.finishHandoff(r.id, s.id, report);
           } else this.collectHandoff(r.id, s.id, cx);
         } else if (s.status === "result_missing" || (s.status === "complete" && s.handoff?.summaryStatus === "unavailable"
-          && r.captureResults && r.steps.some(child => child.status === "queued" && child.upstream.includes(s.id) && dependencyMode(child, s.id) === "summary_files"))) {
+          && r.steps.some(child => child.status === "queued" && child.upstream.includes(s.id) && dependencyMode(child, s.id) === "summary_files"))) {
           const delay = captureDelay(s);
           if (delay === undefined && s.status === "result_missing" && s.detail !== CAPTURE_EXHAUSTED) {
             this.update(r.id, s.id, { detail: CAPTURE_EXHAUSTED });
@@ -272,14 +267,11 @@ export class Runner {
             && step?.attempt === attempt && step.status === "launching";
         };
         if (!preparing()) return;
-        let argv = s.argv;
-        if (usesResultFiles(r)) {
-          const store = await resolveResultStore(r);
-          if (!preparing()) return;
-          r.resultStore = store; this.update(id, null, { resultStore: store }); rememberArtifacts(r);
-          argv = await prepareResultFile(r, s);
-          if (!preparing()) return;
-        }
+        const store = await resolveResultStore(r);
+        if (!preparing()) return;
+        r.resultStore = store; this.update(id, null, { resultStore: store }); rememberArtifacts(r);
+        const argv = await prepareResultFile(r, s);
+        if (!preparing()) return;
         if (needsFileTracking(r, sid) && !s.fileBaseline) {
           let baseline;
           try { baseline = await snapshotWorktree(r); } catch (e) { baseline = { available: false, error: message(e) }; }
@@ -297,7 +289,7 @@ export class Runner {
         this.update(id, sid, { tab: tab.tab, terminal: tab.terminal, launchUnresolved: false });
         if (this.get(id)?.steps.find(s => s.id === sid)?.status === "timing_out") { this.stopTimedOut(id, sid, cx); return; }
         // Label the exact attempt before submitting; assists inspection and duplicate diagnosis.
-        await json("hc", ["label", tab.terminal, `herdr-workflows.workflow=${r.workflow}`, `herdr-workflows.run=${id}`, `herdr-workflows.step=${sid}`, `herdr-workflows.attempt=${s.attempt}`]);
+        await json("hc", ["label", tab.terminal, `${label("workflow")}=${r.workflow}`, `${label("run")}=${id}`, `${label("step")}=${sid}`, `${label("attempt")}=${s.attempt}`]);
         this.update(id, sid, { launchPending: false });
         const prompt = handoffInstruction(r, s, withUpstreamContext(r, s, withTaskContext(r, s, retryPrompt(s))));
         const deadline = Date.now() + STARTUP_DELIVERY_LIMIT;
@@ -325,7 +317,7 @@ export class Runner {
           deliveryTime();
           if (boot.status === "blocked") throw Object.assign(new Error("CLI needs input during startup"), { kind: "blocked" });
           if (!boot.ended || boot.reason !== "status" || !["idle", "done"].includes(boot.status)) throw new Error("CLI did not become ready within 60 seconds. Open its tab and resolve startup, then Retry.");
-          this.update(id, sid, { status: "submitting", submittedPrompt: prompt, detail: "Waiting for CLI readiness and submitting this step’s prompt…" });
+          this.update(id, sid, { status: "submitting", detail: "Waiting for CLI readiness and submitting this step’s prompt…" });
           try {
             const sendTime = deliveryTime();
             sent = await json("hc", ["send", "--if", "idle", "--wait", "--timeout", String(Math.max(1, Math.min(20, Math.floor(sendTime / 1000)))), "--", tab.terminal, prompt], sendTime);
@@ -368,7 +360,7 @@ export class Runner {
     if (!s || r.cancelled || !wait || !["running", "needs_input", "submitting"].includes(s.status)) return;
     if (this.overdue(s)) { this.beginTimeout(id, sid, cx); return; }
     if (!parentReply(wait, s.terminal)) return;
-    if (r.stepDelegation && completed(wait, baseline)) {
+    if (completed(wait, baseline)) {
       wait = await settledParentTurn(s, wait, () => this.ownsActiveAttempt(id, s));
       if (!this.ownsActiveAttempt(id, s)) return;
       if (this.overdue(s)) { this.beginTimeout(id, sid, cx); return; }
@@ -378,10 +370,8 @@ export class Runner {
       }
     }
     if (completed(wait, baseline)) {
-      if (needsHandoff(r, sid)) {
-        this.update(id, sid, { status: "saving_context", taskFinishedAt: Date.now(), completion: wait, handoffDeadline: Date.now() + 20000, detail: "Task complete. Saving its result and any file changes…" });
-        this.collectHandoff(id, sid, cx);
-      } else this.update(id, sid, { status: "complete", finished: Date.now(), detail: "Submitted turn completed", completion: wait });
+      this.update(id, sid, { status: "saving_context", taskFinishedAt: Date.now(), completion: wait, handoffDeadline: Date.now() + 20000, detail: "Task complete. Saving its result and any file changes…" });
+      this.collectHandoff(id, sid, cx);
     }
     else if (wait.reason === "exit") this.update(id, sid, { status: "failed", agentExitedAt: Date.now(), detail: `Agent exited (${wait.exit_code ?? wait.signal ?? "lost"}) before a verified completion. Open the tab, then Retry.` });
     else if (wait.status === "blocked") this.update(id, sid, { status: "needs_input", detail: "Needs input — open the tab and answer the agent. Dependents stay queued.", blockedTurn: wait.turn, blockedAt: s.blockedAt ?? Date.now() });
@@ -421,7 +411,7 @@ export class Runner {
     if (!run || run.cancelled || this.deletion(run.workflow)
       || !(step?.status === "result_missing" || step?.status === "complete" && step.handoff?.summaryStatus === "unavailable")) return;
     if (!completed(step.completion, step.submittedTurn)) throw new Error("This attempt has no verified task completion to recapture.");
-    if ((run.owner !== this.owner || !(run.maxParallelSteps > 1)) && run.steps.some(step => ["launching", "submitting", "running", "needs_input", "saving_context", "timing_out", "cancelling"].includes(step.status))) throw new Error("Wait for the active step before recapturing a result.");
+    if (run.owner !== this.owner && run.steps.some(step => ["launching", "submitting", "running", "needs_input", "saving_context", "timing_out", "cancelling"].includes(step.status))) throw new Error("Wait for the active step before recapturing a result.");
     this.update(id, null, { owner: this.owner, lease: Date.now() });
     this.startRecapture(id, step, cx);
   }
@@ -461,7 +451,7 @@ export class Runner {
     // work. Late Core completions cannot release a dependent step after this.
     const checkpointUntil = Date.now() + CHECKPOINT_GRACE;
     this.update(id, sid, { status: "timing_out", timedOutAt: Date.now(), timeoutPhase: "checkpoint", checkpointUntil,
-      checkpointOwner: this.owner, checkpoint, timeoutError: null, timeoutStoppedAt: null, timeoutTargets: [], detail: "Time limit reached. Saving progress before stopping the agent…" });
+      checkpointOwner: this.owner, checkpoint, timeoutError: null, timeoutStoppedAt: null, detail: "Time limit reached. Saving progress before stopping the agent…" });
     this.checkpointBusy.add(key);
     const sameTimeout = () => {
       const run = this.get(id), step = run?.steps.find(s => s.id === sid);
@@ -480,7 +470,7 @@ export class Runner {
       };
       try {
         report.text += await captureProgress(r, s); await write();
-        if (current() && s.terminal) {
+        if (current() && s.terminal && report.resultFile) {
           let handoffRequested = false;
           try {
             await json("hc", ["interrupt", "--timeout", "3", s.terminal], 4000);
@@ -498,7 +488,7 @@ export class Runner {
               // One last read picks up a file published just before shutdown.
               return Boolean(sameTimeout());
             };
-            try { report = await readHandoff(r, s, report, waitForPublication); }
+            try { report = await readHandoff(r, report, waitForPublication); }
             catch (e) { report.errors.push(`Final output: ${message(e)}`); }
           }
         }
@@ -589,9 +579,9 @@ export class Runner {
           return;
         }
         this.update(id, sid, { status: "queued", terminal: null, tab: null, submittedTurn: null, blockedTurn: null, launched: null, agentExitedAt: null, timedOutAt: null, timeoutPhase: null, timeoutError: null, timeoutStoppedAt: null,
-          stopTargets: null, timeoutTargets: null, launchPending: false, launchUnresolved: false,
+          stopTargets: null, launchPending: false, launchUnresolved: false,
           submittedPrompt: null, submitted: null, taskFinishedAt: null, completion: null, handoffDeadline: null, handoff: null, sharedFileWindow: !rerun && step.sharedFileWindow, fileBaseline: rerun ? null : s.fileBaseline, recaptureBaseline: null, captureRound: 0, finished: null,
-          resultHistory: s.handoff ? [...(s.resultHistory ?? []), { attempt: s.attempt, path: s.handoff.path, notesPath: s.handoff.notesPath, summaryStatus: s.handoff.summaryStatus, finished: s.finished }].slice(-10) : s.resultHistory,
+          resultHistory: s.handoff ? [...(s.resultHistory ?? []), { attempt: s.attempt, path: s.handoff.path, resultPath: s.handoff.resultSource?.path, summaryStatus: s.handoff.summaryStatus, finished: s.finished }].slice(-10) : s.resultHistory,
           checkpoint: rerun ? null : s.checkpoint, retryContext: rerun ? null : s.checkpoint ?? s.retryContext,
           checkpointHistory: s.checkpoint ? [...(s.checkpointHistory ?? []).filter(report => report.attempt !== s.checkpoint.attempt), s.checkpoint].slice(-10) : s.checkpointHistory,
           attempt: s.attempt + 1, detail: rerun ? "Rerun queued in a fresh session" : s.checkpoint ? "Retry queued with the saved progress report" : "Retry queued in a fresh session" });
@@ -613,10 +603,6 @@ export class Runner {
     }
     const root = step.terminal, machine = machineOf(root) ?? run.machine ?? null;
     const targets = new Map((step.stopTargets ?? []).map(t => [t.address, t]));
-    // Older in-progress timeout snapshots persisted only terminal addresses.
-    for (const address of step.timeoutTargets ?? []) {
-      if (!targets.has(address)) targets.set(address, { address });
-    }
     if (!targets.has(root)) targets.set(root, { address: root });
     const owned = terminal => {
       const labels = terminal.labels ?? {};
@@ -707,9 +693,9 @@ export class Runner {
           }
         }
         // Filter on Core labels, rather than names: also finds retired retry attempts
-        // and agents from older runs no longer present in the displayed history.
-        for (const [label, value] of [...labelKeys("workflow").map(key => [key, id]), ...runIds.flatMap(rid => labelKeys("run").map(key => [key, rid]))]) {
-          const list = await json("hc", ["ls", "--all", "--label", `${label}=${value}`]);
+        // and agents from runs no longer present in the displayed history.
+        for (const [key, value] of [["workflow", id], ...runIds.map(rid => ["run", rid])]) {
+          const list = await json("hc", ["ls", "--all", "--label", `${label(key)}=${value}`]);
           if (!Array.isArray(list?.terminals)) throw new Error("Core did not return its agent list. Reconnect the machine and retry deletion.");
           for (const t of list.terminals) targets[t.address] = { ...targets[t.address], address: t.address, removed: false };
         }
@@ -725,10 +711,11 @@ export class Runner {
           const child = target.parent && targets[target.parent] && parentOf({ ...t, address: target.address }) === target.parent
             && target.created === t.created_ms && !workflowLabel(labels, "workflow") && !workflowLabel(labels, "run");
           if (!owned && !adopted && !child) throw new Error(`Agent ${target.address} no longer belongs to this workflow. It was left untouched; inspect its tab before retrying deletion.`);
-          if (workflowLabel(labels, "workflow") === id && workflowLabel(labels, "run") && t.cwd) {
-            const run = workflowLabel(labels, "run"), machine = target.address.includes("/") ? target.address.slice(0, target.address.lastIndexOf("/")) : null;
-            if (!runIds.includes(run)) runIds.push(run);
-            if (!artifactRoots.some(root => root.run === run)) artifactRoots = artifactLocations(artifactRoots, [{ id: run, machine, folder: t.cwd }]);
+          // A labeled agent can name a run that history no longer lists.
+          const labeledRun = workflowLabel(labels, "workflow") === id && workflowLabel(labels, "run");
+          if (labeledRun && !runIds.includes(labeledRun)) {
+            runIds.push(labeledRun);
+            artifactRoots = artifactLocations(artifactRoots, [{ id: labeledRun }]);
             this.updateDeletion(id, { artifactRoots, runIds });
           }
           if (t.state !== "finished") { try { await json("hc", ["kill", target.address]); } catch (e) { if (!absent(e)) throw e; } }
@@ -736,7 +723,7 @@ export class Runner {
           target.removed = true; this.updateDeletion(id, { targets });
         }
         const current = this.all().filter(r => r.workflow === id);
-        const pending = current.flatMap(r => r.steps).filter(s => s.launchPending || s.launchUnresolved || s.status === "launching" && s.launchPending == null && !s.terminal);
+        const pending = current.flatMap(r => r.steps).filter(s => s.launchPending || s.launchUnresolved);
         if (pending.length) {
           if (pending.some(s => Date.now() - s.launched > 100000)) throw new Error("An agent launch is unresolved. Inspect the tabs, then retry deletion.");
           this.updateDeletion(id, { state: "queued", targets, detail: "Waiting for a starting agent so it can be removed…" }); return;

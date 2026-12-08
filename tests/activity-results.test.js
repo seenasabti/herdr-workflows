@@ -13,7 +13,7 @@ const { Runner, RUNS } = await import('../mods/herdr-workflows/runner.js');
 const longText = Array.from({ length: 160 }, (_, i) => `Evidence line ${i + 1}: inspect the complete workflow and preserve the full captured output.`).join('\n');
 function fixture(id = 'run') {
   const saved = text => ({ text, path: '/app/report.md', relative: 'data/herdr-workflows/report.md', storageKind: 'appdata', fileSaved: true, errors: [] });
-  return { id, workflow: 'workflow', name: 'Accord analysis', space: 'space', spaceName: 'Accord', folder: '/worktree', created: 1, captureResults: true,
+  return { id, workflow: 'workflow', name: 'Accord analysis', space: 'space', spaceName: 'Accord', folder: '/worktree', created: 1,
     steps: [{ id: 'map', name: 'Map journeys', status: 'complete', upstream: [], handoff: saved(longText), checkpoint: saved('Progress report\n' + longText) }] };
 }
 function setup(runs = [fixture()]) {
@@ -27,7 +27,6 @@ function strings(node) { return typeof node === 'string' ? node : (node?.nodes ?
 test('expanded Activity previews the saved run prompts alongside step status', () => {
   const run = fixture(), step = run.steps[0];
   step.prompt = 'TL;DR: Map the review journey.\n\nRead every screen and inspect the tests.';
-  step.submittedPrompt = 'Runtime framing and upstream results';
   const longWord = '🔍'.repeat(200);
   run.steps.push({ id: 'verify', name: 'Verify', prompt: longWord, upstream: ['map'], status: 'queued' });
   const view = setup([run]);
@@ -36,7 +35,7 @@ test('expanded Activity previews the saved run prompts alongside step status', (
   assert.ok(preview.includes('TL;DR · Map the review journey.'));
   assert.ok(preview.includes('TL;DR · ' + '🔍'.repeat(179) + '…'));
   assert.ok(preview.includes('Queued to start'));
-  for (const absent of [longWord, 'Read every screen', step.submittedPrompt, 'An edited draft.']) {
+  for (const absent of [longWord, 'Read every screen', 'An edited draft.']) {
     assert.ok(!preview.includes(absent));
   }
   view.expanded[run.id] = false;

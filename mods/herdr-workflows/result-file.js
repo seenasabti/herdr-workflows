@@ -1,11 +1,22 @@
 import { exec, readTextFile } from "herdr";
 import { artifactPath, stepDirectory, storeFor, withArtifactWrite } from "./artifacts.js";
-import { extractHandoff, handoffTag } from "./handoff.js";
 import { claudeSettingsArgs } from "./execution.js";
 
-export const FILE_RESULT_PROTOCOL = "file_v1";
 export const RECIPIENT_NOTE_LIMIT = 1800;
-export const usesResultFiles = run => run.resultProtocol === FILE_RESULT_PROTOCOL;
+// Each attempt and phase gets its own tag. The prompt describes the prefix and
+// tag separately, so the instruction itself never contains a delimiter line.
+export function handoffTag(run, step, phase) {
+  let hash = 2166136261;
+  for (const c of `${run.id}/${step.id}/${step.attempt}/${phase}`) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
+  return (hash >>> 0).toString(36);
+}
+// The latest complete delimiter pair frames this attempt's deliverable.
+export function extractHandoff(text, tag) {
+  const lines = String(text).split(/\r?\n/), marker = line => line.trim().replace(/^`+|`+$/g, "").trim();
+  const last = lines.findLastIndex(line => marker(line) === `HERDR_HANDOFF_END_${tag}`);
+  const first = last < 0 ? -1 : lines.findLastIndex((line, i) => i < last && marker(line) === `HERDR_HANDOFF_BEGIN_${tag}`);
+  return first < 0 ? null : lines.slice(first + 1, last).join("\n").trim() || null;
+}
 export async function resolveResultStore(run) {
   if (run.resultStore) return run.resultStore;
   if (!run.machine) return { ...storeFor(run) };
@@ -14,7 +25,7 @@ export async function resolveResultStore(run) {
   const home = await exec("sh", ["-c", 'printf "%s" "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-app"'], { on: run.machine, timeout: 4000 });
   const folder = home.stdout?.trim();
   if (home.code !== 0 || !folder?.startsWith("/")) throw new Error("Could not resolve a result directory on the agent machine.");
-  return { kind: "appdata", folder, machine: run.machine, namespace: "herdr-workflows" };
+  return { folder, machine: run.machine };
 }
 export function resultFileLocation(run, step, phase = "complete") {
   const store = run.resultStore ?? (!run.machine ? storeFor(run) : null);

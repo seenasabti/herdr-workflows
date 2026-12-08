@@ -1,8 +1,6 @@
-import { exec, readTextFile } from "herdr";
+import { exec } from "herdr";
 import { stepDirectory, withArtifactWrite, artifactPath, storeFor } from "./artifacts.js";
-import { handoffTag, inlineHandoffInstruction, extractHandoff } from "./handoff.js";
-import { usesResultFiles, resultFileLocation, resultFileInstruction, readResultFile } from "./result-file.js";
-export { stepDirectory } from "./artifacts.js";
+import { resultFileLocation, resultFileInstruction, readResultFile } from "./result-file.js";
 
 export const CHECKPOINT_GRACE = 120_000;
 const quote = value => "'" + String(value).replace(/'/g, "'\\''") + "'";
@@ -10,15 +8,14 @@ const clipped = (value, size = 14000) => String(value ?? "").slice(-size);
 export function newCheckpoint(run, step) {
   const directory = stepDirectory(run, step);
   const relative = `${directory}/attempt-${step.attempt + 1}.md`, notesRelative = `${directory}/attempt-${step.attempt + 1}-agent.md`;
-  const absolute = relative => artifactPath(run, relative);
   const text = ["# Workflow timeout handoff", "", `Workflow: ${run.name}`, `Step: ${step.name}`, `Attempt: ${step.attempt + 1}`,
     `Worktree: ${run.folder}`, `Time limit: ${step.timeout} minutes from agent launch`, `Recorded: ${new Date().toISOString()}`, "",
     "The step reached its time limit. The workflow is halted while progress is saved and the agent is stopped.",
     "Files already changed in the worktree are preserved. Inspect their current contents before continuing.", "", "## Original task", "", step.prompt,
     ...(step.retryContext ? ["", "## Earlier handoff saved in Activity", "", clipped(step.retryContext.text, 5000)] : [])].join("\n");
-  return { attempt: step.attempt, created: Date.now(), relative, notesRelative, path: absolute(relative), notesPath: absolute(notesRelative), text, fileSaved: false, notes: "", errors: [],
-    ...(usesResultFiles(run) && (run.resultStore || !run.machine) ? { resultFile: resultFileLocation(run, step, "timeout") } : {}),
-    ...(storeFor(run).kind === "appdata" ? { handoffTag: handoffTag(run, step, "timeout"), storageKind: "appdata" } : {}) };
+  // A remote agent's result directory exists once its launch has prepared it.
+  const resultFile = run.resultStore || !run.machine ? resultFileLocation(run, step, "timeout") : null;
+  return { attempt: step.attempt, created: Date.now(), relative, notesRelative, path: artifactPath(run, relative), text, fileSaved: false, notes: "", errors: [], resultFile };
 }
 export async function captureProgress(run, step) {
   const results = await Promise.allSettled([
@@ -40,49 +37,33 @@ export async function saveCheckpoint(run, checkpoint, destination = storeFor(run
     const store = destination, path = artifactPath({ ...run, artifactStore: store }, checkpoint.relative);
     const args = ["hc", "file", "write", "--json", ...(store.machine ? ["--on", store.machine] : []), "--", path];
     const result = await exec("sh", ["-c", `printf '%s' ${quote(checkpoint.text)} | ${args.map(quote).join(" ")}`], { timeout: 4000 });
-    if (result.code !== 0) throw new Error(result.stderr || "Could not write report to the worktree.");
+    if (result.code !== 0) throw new Error(result.stderr || "Could not write the report to Herdr’s app data.");
     return { ...checkpoint, fileSaved: true };
   });
 }
 export const handoffPrompt = (checkpoint, secondsRemaining = CHECKPOINT_GRACE / 1000) => [
   "The workflow's step time limit has been reached. Stop implementation now; do not resume the original task or start any agents.",
   `You have up to ${secondsRemaining} seconds to save your handoff before shutdown.`,
-  checkpoint.resultFile ? "Save a concise handoff in the result file."
-    : checkpoint.handoffTag ? "Return a concise handoff." : `Write a concise Markdown handoff to ${JSON.stringify(checkpoint.notesPath)}.`,
+  "Save a concise handoff in the result file.",
   "Stop any delegated work and include its verified findings or outstanding assignments in your handoff.",
   "Use your current conversation context to record: work completed, files changed, checks run and their results, work left unfinished, important decisions, and concrete next actions for a retry.",
-  checkpoint.resultFile ? resultFileInstruction(checkpoint.resultFile, "shutdown handoff, including unfinished work,") : checkpoint.handoffTag ? inlineHandoffInstruction(checkpoint.handoffTag) : "If you cannot write the file, put the handoff in your final reply.",
+  resultFileInstruction(checkpoint.resultFile, "shutdown handoff, including unfinished work,"),
   "Do not claim unfinished checks passed. Finish immediately after the handoff."
 ].join("\n");
-export async function readHandoff(run, step, checkpoint, waitForPublication = async () => false) {
-  if (checkpoint.resultFile) {
-    let result;
-    while (!result) {
-      try { result = await readResultFile(checkpoint.resultFile); }
-      catch (e) {
-        if (!await waitForPublication()) return { ...checkpoint, errors: [...checkpoint.errors, `Timeout result file: ${String(e?.message ?? e)}`] };
-      }
+export async function readHandoff(run, checkpoint, waitForPublication = async () => false) {
+  if (!checkpoint.resultFile) return checkpoint;
+  let result;
+  while (!result) {
+    try { result = await readResultFile(checkpoint.resultFile); }
+    catch (e) {
+      if (!await waitForPublication()) return { ...checkpoint, errors: [...checkpoint.errors, `Timeout result file: ${String(e?.message ?? e)}`] };
     }
-    const notes = clipped(result.text, 14000);
-    const updated = { ...checkpoint, notes, resultSource: result.source, text: checkpoint.text + "\n\n## Agent handoff\n\n" + notes };
-    try { await saveCheckpoint(run, { relative: checkpoint.notesRelative, text: notes }); updated.notesFileSaved = true; }
-    catch (e) { updated.errors = [...checkpoint.errors, `Agent notes file: ${String(e?.message ?? e)}`]; }
-    return updated;
   }
-  if (checkpoint.handoffTag) {
-    const screen = await exec("hc", ["read", "--lines", "120", step.terminal], { timeout: 3000 });
-    const notes = extractHandoff(screen.stdout, checkpoint.handoffTag);
-    if (!notes) return { ...checkpoint, text: checkpoint.text + "\n\n## Final agent output (structured handoff unavailable)\n\n" + clipped(screen.stdout, 10000) };
-    const updated = { ...checkpoint, notes: clipped(notes, 14000), text: checkpoint.text + "\n\n## Agent handoff\n\n" + clipped(notes, 14000) };
-    try { await saveCheckpoint(run, { relative: checkpoint.notesRelative, text: updated.notes }); updated.notesFileSaved = true; }
-    catch (e) { updated.errors.push(`Agent notes file: ${String(e?.message ?? e)}`); }
-    return updated;
-  }
-  let notes = null;
-  try { notes = await readTextFile(checkpoint.notesPath, { on: run.machine }); } catch { /* The screen snapshot remains a fallback. */ }
-  if (notes?.trim()) return { ...checkpoint, notes: clipped(notes, 14000), text: checkpoint.text + "\n\n## Agent handoff\n\n" + clipped(notes, 14000) };
-  const result = await exec("hc", ["read", "--lines", "80", step.terminal], { timeout: 3000 });
-  return { ...checkpoint, text: checkpoint.text + "\n\n## Final agent output (handoff notes unavailable)\n\n" + clipped(result.stdout, 10000) };
+  const notes = clipped(result.text, 14000);
+  const updated = { ...checkpoint, notes, resultSource: result.source, text: checkpoint.text + "\n\n## Agent handoff\n\n" + notes };
+  try { await saveCheckpoint(run, { relative: checkpoint.notesRelative, text: notes }); updated.notesFileSaved = true; }
+  catch (e) { updated.errors = [...checkpoint.errors, `Agent notes file: ${String(e?.message ?? e)}`]; }
+  return updated;
 }
 export function retryPrompt(step) {
   if (!step.retryContext) return step.prompt;

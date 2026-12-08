@@ -58,20 +58,20 @@ test('cleanup can retain directories used by another agent while removing every 
   await writeFile(join(dir, 'attempt-1.md'), 'note'); await writeFile(join(dir, 'script.py'), 'agent file');
   assert.deepEqual(await removeArtifactNotes(location, true), { removed: 2 });
   assert.equal(await exists(dir), true); assert.equal(await exists(join(dir, 'attempt-1.md')), false); assert.equal(await exists(join(dir, 'script.py')), false);
-  await writeFile(join(folder, '.herdr/user-settings.json'), '{}');
+  await writeFile(join(folder, 'data/user-settings.json'), '{}');
   await removeArtifactNotes(location);
   assert.equal(await exists(join(folder, runDirectory(run.id))), false);
-  assert.equal(await exists(join(folder, '.herdr/user-settings.json')), true);
+  assert.equal(await exists(join(folder, 'data/user-settings.json')), true);
   assert.deepEqual(await removeArtifactNotes(location), { removed: 0 });
 });
 
-test('cleanup refuses symlinked .herdr, workflow and run directories and unlinks a symlinked step, never deleting targets', async t => {
-  for (const kind of ['herdr', 'herdr-workflows', 'run', 'step']) {
+test('cleanup refuses symlinked data, workflow and run directories and unlinks a symlinked step, never deleting targets', async t => {
+  for (const kind of ['data', 'herdr-workflows', 'run', 'step']) {
     const { folder, run, dir, location } = await fixture(t); reset(realExec);
     const external = await mkdtemp(join(tmpdir(), 'workflow-outside-')); t.after(() => rm(external, { recursive: true, force: true }));
     let replaced;
-    if (kind === 'herdr') replaced = join(folder, '.herdr');
-    if (kind === 'herdr-workflows') replaced = join(folder, '.herdr/workflows');
+    if (kind === 'data') replaced = join(folder, 'data');
+    if (kind === 'herdr-workflows') replaced = join(folder, 'data/herdr-workflows');
     if (kind === 'run') replaced = join(folder, runDirectory(run.id));
     if (kind === 'step') replaced = dir;
     await rm(replaced, { recursive: true }); await symlink(external, replaced);
@@ -84,9 +84,11 @@ test('cleanup refuses symlinked .herdr, workflow and run directories and unlinks
 
 test('artifact locations derive the owned directory instead of trusting saved report paths', () => {
   const roots = artifactLocations([], [{ id: '../bad/run', folder: '/worktree', machine: 'vps', relative: '/project' }]);
-  assert.equal(roots.length, 1); assert.match(roots[0].relative, /^\.herdr\/workflows\/[a-zA-Z0-9_-]+$/);
+  assert.equal(roots.length, 1); assert.match(roots[0].relative, /^data\/herdr-workflows\/[a-zA-Z0-9_-]+$/);
+  assert.deepEqual(roots[0], { run: '../bad/run', machine: null, folder: '/app/herdr', relative: roots[0].relative });
   assert.deepEqual(artifactLocations(roots, roots), roots);
-  assert.equal(artifactLocations([], [{ id: 'run', machine: null }]).length, 0);
+  const cleaned = [{ ...roots[0], cleaned: true, removed: 3 }];
+  assert.deepEqual(artifactLocations(cleaned, [{ id: '../bad/run' }]), cleaned);
 });
 
 test('cleanup removes result envelopes, partial writes and other files without following symlinks', async t => {
@@ -99,7 +101,7 @@ test('cleanup removes result envelopes, partial writes and other files without f
   const outside = join(folder, 'outside.txt'); await writeFile(outside, 'preserve');
   await symlink(outside, join(dir, 'attempt-5-result.md'));
   reset(realExec);
-  const result = await removeArtifactNotes({ run: run.id, folder, kind: 'worktree', machine: null });
+  const result = await removeArtifactNotes({ run: run.id, folder, machine: null });
   assert.equal(result.removed, 10);
   assert.equal(await exists(join(folder, runDirectory(run.id))), false);
   assert.equal(await readFile(outside, 'utf8'), 'preserve');
@@ -108,8 +110,8 @@ test('cleanup removes result envelopes, partial writes and other files without f
 test('remote app-data results are written and cleaned on their owning host', async () => {
   const calls = [];
   reset(async (command, args, options) => { calls.push({ command, args, options }); return result({ removed: 1 }); });
-  const remote = { id: 'remote-owned-run', workflow: 'remote-workflow', folder: '/project', machine: 'remote', artifactStore: { kind: 'appdata', folder: '/desktop/app', machine: null },
-    resultStore: { kind: 'appdata', folder: '/remote/state/app', machine: 'remote' } };
+  const remote = { id: 'remote-owned-run', workflow: 'remote-workflow', folder: '/project', machine: 'remote', artifactStore: { folder: '/desktop/app', machine: null },
+    resultStore: { folder: '/remote/state/app', machine: 'remote' } };
   const relative = runDirectory(remote.id, 'appdata') + '/step-abc/attempt-1-result.md';
   await saveCheckpoint(remote, { relative, text: '' }, remote.resultStore);
   assert.match(calls[0].args[1], /'--on' 'remote'/);
@@ -168,29 +170,29 @@ test('a reloaded writer lease can expire safely before note cleanup resumes', as
   assert.equal(r.deletion(workflow.id).state, 'complete'); assert.deepEqual(state.get(ARTIFACT_WRITES), {});
 });
 
-test('legacy worktree locations can be recovered from an owned agent before its record is removed', async () => {
+test('a run that history no longer lists is found from its labeled agent and its notes are removed', async () => {
   const cleaned = [];
   reset(async (cmd, args) => {
-    if (cmd === 'sh') { cleaned.push(args[3]); return result({ removed: 2 }); }
-    if (args[0] === 'ls') return result({ terminals: [{ address: 'legacy' }] });
-    if (args[0] === 'get') return result({ address: 'legacy', state: 'finished', cwd: '/legacy worktree', labels: { 'herdr-workflows.workflow': workflow.id, 'herdr-workflows.run': 'legacy-run' } });
+    if (cmd === 'sh') { cleaned.push(args.slice(3, 5)); return result({ removed: 2 }); }
+    if (args[0] === 'ls') return result({ terminals: args.at(-1) === `herdr-workflows.workflow=${workflow.id}` ? [{ address: 'pruned' }] : [] });
+    if (args[0] === 'get') return result({ address: 'pruned', state: 'finished', cwd: '/worktree', labels: { 'herdr-workflows.workflow': workflow.id, 'herdr-workflows.run': 'pruned-run' } });
     if (args[0] === 'rm') return result(null);
     assert.fail('Unexpected command');
   });
-  state.set(LIBRARY, [workflow]); state.set(OWNERSHIP, { [workflow.id]: [{ id: 'legacy-run', machine: null }] });
+  state.set(LIBRARY, [workflow]);
   const r = new Runner(), ctx = context(); r.deleteWorkflow(workflow.id, ctx.cx); await ctx.flush();
-  assert.equal(r.deletion(workflow.id).state, 'complete'); assert.deepEqual(cleaned, ['/legacy worktree']);
+  assert.equal(r.deletion(workflow.id).state, 'complete'); assert.deepEqual(cleaned, [['/app/herdr', runDirectory('pruned-run')]]);
 });
 
 test('new app-data notes stay outside the project and deletion preserves other Herdr data', async t => {
   const { folder, run, dir } = await fixture(t); reset(realExec);
-  const app = join(folder, 'Herdr app data'), external = { ...run, machine: 'remote', artifactStore: { kind: 'appdata', folder: app, machine: null } };
+  const app = join(folder, 'Herdr app data'), external = { ...run, machine: 'remote', artifactStore: { folder: app, machine: null } };
   const step = { id: 'step' }, report = artifactPath(external, stepDirectory(external, step) + '/attempt-1.md');
   await mkdir(join(app, stepDirectory(external, step)), { recursive: true });
-  await writeFile(report, 'external note'); await writeFile(join(dir, 'attempt-1.md'), 'legacy note');
+  await writeFile(report, 'external note'); await writeFile(join(dir, 'attempt-1.md'), 'note in another app home');
   await writeFile(join(app, 'data/unrelated.json'), '{}');
   const location = artifactLocations([], [external])[0];
-  assert.equal(location.machine, null); assert.equal(location.kind, 'appdata');
+  assert.equal(location.machine, null); assert.equal(location.folder, app);
   await removeArtifactNotes(location);
   assert.equal(await exists(report), false); assert.equal(await exists(join(dir, 'attempt-1.md')), true);
   assert.equal(await exists(join(app, 'data/unrelated.json')), true); assert.equal(await exists(join(app, 'data')), true);

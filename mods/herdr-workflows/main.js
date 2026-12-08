@@ -11,7 +11,6 @@ import { REQUEST_LIMIT, dependencyMode, dependencyRequest, setDependencyRequest,
 import { AutoDismissNotices } from "./notices.js";
 import { GraphHost, GraphState, MAXIMIZED } from "./hosting.js";
 import { normalizeWorkflowImport } from "./import.js";
-import { migrateLegacyState } from "./migration.js";
 import { consumeCreationRequest } from "./creation.js";
 
 const PRESENTATION = "herdr-workflows.presentation.v1";
@@ -28,7 +27,6 @@ const GRAPH_COMMANDS = ["graph-view", "list-view", "graph-fit", "graph-zoom-in",
 
 export default class Workflows extends View {
   init(_props, cx) {
-    migrateLegacyState();
     this.host = new GraphHost(props()); this.graphState = new GraphState();
     this.runner = new Runner(); this.agents = []; this.mode = "edit";
     this.notices = new AutoDismissNotices();
@@ -635,7 +633,7 @@ export default class Workflows extends View {
           const sources = contextParents(r, s);
           const contextLines = ["summary_files", "files"].flatMap(mode => {
             const names = sources.filter(p => dependencyMode(s, p.id) === mode).map(p => p.name);
-            const label = mode === "summary_files" && !r.recipientHandoffs ? "Summary + files" : CONTEXT_OPTIONS.find(o => o.id === mode).name;
+            const label = CONTEXT_OPTIONS.find(o => o.id === mode).name;
             return names.length ? [hint(`${label} from ${names.join(" + ")}`)] : [];
           });
           const detail = s.status === "queued" ? r.paused ? "Waiting for Resume" : prerequisites.length ? `Waiting for ${prerequisites.map(parent => parent.name).join(" + ")}` : "Queued to start"
@@ -653,18 +651,18 @@ export default class Workflows extends View {
               .when(exists, el => el.child(button(`open-${r.id}-${s.id}`, s.status === "needs_input" ? "Answer in tab" : "Open tab", () => this.open(s, r), { small: true, glyph: "arrow-up-right", kind: s.status === "needs_input" ? "primary" : "secondary" })))
               .when(!exists && Boolean(s.tab), el => el.child(div().py(4).text_size(10.5).text_color(t.dim).child("Tab closed")))
               .when(Boolean(s.checkpoint), el => el.child(button(`report-${r.id}-${s.id}`, this.expandedReports[reportKey] ? "Hide report" : "Report", () => { this.expandedReports[reportKey] = !this.expandedReports[reportKey]; }, { small: true, glyph: "prompt", hint: "View the saved progress report and handoff notes" })))
-              .when(Boolean(s.handoff), el => el.child(button(`handoff-${r.id}-${s.id}`, this.expandedReports[reportKey + "/handoff"] ? r.captureResults ? "Hide result" : "Hide handoff" : r.captureResults ? "Result" : "Handoff", () => { this.expandedReports[reportKey + "/handoff"] = !this.expandedReports[reportKey + "/handoff"]; }, { small: true, glyph: "prompt", hint: "View this step’s captured output, handoff and observed file changes" })))
+              .when(Boolean(s.handoff), el => el.child(button(`handoff-${r.id}-${s.id}`, this.expandedReports[reportKey + "/handoff"] ? "Hide result" : "Result", () => { this.expandedReports[reportKey + "/handoff"] = !this.expandedReports[reportKey + "/handoff"]; }, { small: true, glyph: "prompt", hint: "View this step’s captured output, handoff and observed file changes" })))
               .when(!r.cancelled && (s.status === "result_missing" || s.status === "complete" && s.handoff?.summaryStatus === "unavailable"), el => el.child(button(`recapture-${r.id}-${s.id}`, "Recapture result", cx => this.runner.recapture(r.id, s.id, cx), { small: true, glyph: "refresh", kind: "primary", hint: "Recover the completed reply without rerunning the task" })))
               .when(canRerun && !r.steps.some(step => step.upstream.includes(s.id)), el => el.child(button(`rerun-${r.id}-${s.id}`, "Rerun step", cx => this.runner.retry(r.id, s.id, cx, true), { small: true, glyph: "refresh", disabled: this.runner.isBusy(r.id, s.id), hint: "Run this final step again with current parent results; preserve the previous result file" })))
               .when(!r.cancelled && s.status === "timing_out" && Boolean(s.timeoutError), el => el.child(button(`retry-stop-${r.id}-${s.id}`, "Retry stop", cx => this.runner.stopTimedOut(r.id, s.id, cx, true), { small: true, glyph: "stop", kind: "danger" })))
               .when(!r.cancelled && (["failed", "timeout"].includes(s.status) || s.status === "needs_input" && s.submittedTurn == null), el => el.child(button(`retry-${r.id}-${s.id}`, "Retry step", cx => this.runner.retry(r.id, s.id, cx), { small: true, glyph: "refresh", disabled: this.runner.isBusy(r.id, s.id), hint: s.checkpoint ? "Continue this task in a new session with its saved progress report" : "Retry this step in a fresh session" }))))
             .when(Boolean(s.checkpoint) && Boolean(this.expandedReports[reportKey]), el => el.child(v_flex().min_w(0).flex_none().gap(6).p(9).rounded(8).border_1().border_color(t.border).bg(t.canvas)
-              .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.muted).tooltip(s.checkpoint.path).child(s.checkpoint.fileSaved ? s.checkpoint.storageKind === "appdata" ? "Herdr data · " + s.checkpoint.relative.replace(/^data\//, "") : s.checkpoint.relative : "Saved in Activity · report file unavailable"))
+              .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.muted).tooltip(s.checkpoint.path).child(s.checkpoint.fileSaved ? "Herdr data · " + s.checkpoint.relative.replace(/^data\//, "") : "Saved in Activity · report file unavailable"))
                 .child(button(`copy-report-${r.id}-${s.id}`, "", cx => cx.write_to_clipboard(s.checkpoint.text), { small: true, kind: "ghost", glyph: "copy", hint: "Copy progress report" })))
               .child(this.reportBody(`wf-report-content-${r.id}-${s.id}`, s.checkpoint.text))
               .when(Boolean(s.checkpoint.errors?.length), el => el.child(hint(s.checkpoint.errors.join("\n"))))))
             .when(Boolean(s.handoff) && Boolean(this.expandedReports[reportKey + "/handoff"]), el => el.child(v_flex().min_w(0).flex_none().gap(6).p(9).rounded(8).border_1().border_color(t.border).bg(t.canvas)
-              .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.muted).tooltip(s.handoff.path).child(s.handoff.fileSaved ? s.handoff.storageKind === "appdata" ? "Herdr data · " + s.handoff.relative.replace(/^data\//, "") : s.handoff.relative : "Handoff saved in Activity"))
+              .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.muted).tooltip(s.handoff.path).child(s.handoff.fileSaved ? "Herdr data · " + s.handoff.relative.replace(/^data\//, "") : "Result saved in Activity"))
                 .child(button(`copy-handoff-${r.id}-${s.id}`, "", cx => cx.write_to_clipboard(s.handoff.text), { small: true, kind: "ghost", glyph: "copy", hint: "Copy step handoff" })))
               .child(this.reportBody(`wf-handoff-content-${r.id}-${s.id}`, s.handoff.text))
               .when(Boolean(s.handoff.errors?.length), el => el.child(hint(s.handoff.errors.join("\n"))))));
