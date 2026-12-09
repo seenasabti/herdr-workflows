@@ -3,8 +3,8 @@
 
 Each figure comes from the agent's own CLI or files:
   Claude Code  `claude -p /usage`, a local command: live, and no model call.
-  Codex        the latest rate limits in its newest session file, as fresh as
-               Codex's last run.
+  Codex        the latest rate limits recorded in its recent sessions, as fresh
+               as Codex's last turn.
   Cursor       its CLI reports no usage; `agent about` gives only the plan.
 
 Prints JSON: {"checkedAt", "agents": {key: {"limits": [...] or null, ...}}}.
@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 AGENTS = ("claude", "codex", "cursor")
+SESSIONS_SEARCHED = 20
 # "Current week (all models): 83% used · resets Dec 10 at 11am (America/New_York)"
 CLAUDE_LIMIT = re.compile(r"^(?P<name>[^:\n]+):\s*(?P<used>\d+(?:\.\d+)?)% used(?:\s*·\s*resets\s+(?P<resets>.+))?$")
 
@@ -72,25 +73,35 @@ def find_rate_limits(value):
     return None
 
 
+def latest_rate_limits(files):
+    """The newest recorded rate limits, from the most recent sessions that have any."""
+    for path in files[:SESSIONS_SEARCHED]:
+        for line in reversed(path.read_text(errors="replace").splitlines()):
+            if '"rate_limits"' not in line:
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            limits = find_rate_limits(event)
+            if limits:
+                try:
+                    saved = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")).timestamp()
+                except (KeyError, AttributeError, ValueError):
+                    saved = path.stat().st_mtime
+                return limits, path, saved
+    return None, None, None
+
+
 def codex_usage(now):
     sessions = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
     files = sorted(sessions.glob("*/*/*/*.jsonl"), key=lambda path: path.stat().st_mtime, reverse=True) if sessions.is_dir() else []
     if not files:
         return {"limits": None, "note": "No Codex session yet, so no usage is known."}
-    newest = files[0]
-    limits = None
-    for line in reversed(newest.read_text(errors="replace").splitlines()):
-        if '"rate_limits"' not in line:
-            continue
-        try:
-            limits = find_rate_limits(json.loads(line))
-        except ValueError:
-            continue
-        if limits:
-            break
-    saved = newest.stat().st_mtime
+    # A session that has just started may not have recorded figures yet.
+    limits, source, saved = latest_rate_limits(files)
     if not limits:
-        return {"limits": None, "note": "Codex's newest session has no usage figures."}
+        return {"limits": None, "note": "No recent Codex session recorded usage figures."}
     report = []
     for key in ("primary", "secondary"):
         window = limits.get(key)
@@ -102,7 +113,7 @@ def codex_usage(now):
         report.append({"name": window_name(window.get("window_minutes")), "usedPercent": used,
                        "resetsAt": iso(resets) if resets else None,
                        "resetsInHours": round(max(0, resets - now) / 3600, 1) if resets else None})
-    return {"source": str(newest), "savedAt": iso(saved), "ageHours": round((now - saved) / 3600, 1),
+    return {"source": str(source), "savedAt": iso(saved), "ageHours": round((now - saved) / 3600, 1),
             "plan": limits.get("plan_type"), "limitReached": limits.get("rate_limit_reached_type"), "limits": report}
 
 

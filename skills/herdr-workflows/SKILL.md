@@ -15,26 +15,39 @@ Read [references/workflow-input.md](references/workflow-input.md) for execution 
 
 ## Agents and models
 
-Which agents a workflow may use is the user's decision: each has its own subscription, cost and data rules. Unless the request already names them, ask before choosing execution settings. Read the target machine's capabilities first (see [execution selection](references/workflow-input.md#execution-selection)), then ask one question listing every installed agent by name, so the user can allow several. Mark an agent that can't run steps yet and say what fixes it, such as Cursor with `statusHook: false`. If the user can't be asked, use only the agent you are running as and say so in your report. Ask about agents once per workflow, together with any other question you need, not step by step.
+Which agents a workflow may use is the user's decision: each has its own subscription, cost and data rules. Unless the request already names them, ask before choosing execution settings. First read the target machine's capabilities (see [execution selection](references/workflow-input.md#execution-selection)) and check the installed agents' [remaining usage](#remaining-usage). Then ask one question that lists every installed agent by name with its usage, so the user can allow several. Mark an agent that can't run steps yet and say what fixes it, such as Cursor with `statusHook: false`. If the user can't be asked, use only the agent you are running as and say so in your report. Ask about agents once per workflow, together with any other question you need, not step by step.
 
-Then give each step the best model among the allowed agents for its job, using the [execution selection](references/workflow-input.md#execution-selection) guidance. Compare models across all the allowed agents, not only within one. A step that has to weigh conflicting evidence needs the strongest reasoning model available. A mechanical edit, or a check whose answer is plain, does well on a fast, inexpensive one. When the same model is offered by more than one allowed agent, prefer its maker's own CLI, unless the user prefers otherwise or its usage is running out. For example, prefer Claude Code for a Claude model and Codex for an OpenAI model. Cursor then fills in model families that no other allowed agent offers.
+Give each step the best model among the allowed agents for its job, using the [execution selection](references/workflow-input.md#execution-selection) guidance. Compare models across all the allowed agents, not only within one. A step that has to weigh conflicting evidence needs the strongest reasoning model available. A mechanical edit, or a check whose answer is plain, does well on a fast, inexpensive one. When more than one allowed agent offers the same model, prefer its maker's own CLI, such as Claude Code for a Claude model and Codex for an OpenAI model, unless the user prefers otherwise. Cursor fills in model families that no other allowed agent offers. Then adjust the assignments for remaining usage.
 
-### Spread the load by remaining usage
+Write each step's choices into its `model`, `modelMode`, `speed` and `reasoningEffort` fields; do not merely mention them in its prompt. Choose by the step's actual demands rather than leaving all steps on CLI defaults or assigning the most expensive settings uniformly. Preserve explicit user choices and budget constraints. Leave a setting empty only when the user requested its configured default or the runtime cannot verify or pass an explicit choice, and explain that fallback. Never invent model IDs, speed tiers, reasoning levels or CLI flags, or modify global CLI configuration.
 
-Before assigning steps, check how much of each allowed agent's allowance is left:
+### Remaining usage
+
+Check how much of each agent's allowance is left:
 
 ```sh
 python3 <skill-directory>/scripts/agent_usage.py --agents claude,codex,cursor
 ```
 
-List only the allowed agents. The figures come from each agent's own CLI or files. Claude Code's are live, from its `/usage` command, which doesn't call the model. Codex's are from its newest session; `ageHours` says how old they are. Cursor's CLI doesn't report usage, so its headroom is unknown. Then:
+Pass the keys of the installed agents, or of the agents the request names. The check calls no model. Each figure comes from the agent's own CLI or files:
 
-- **At 90% or more** of a limit that won't reset before the workflow is likely to finish, give that agent only the steps nothing else can do. Estimate the finish time from the step count and their timeouts.
-- **From 75% to 90%,** keep the steps where that agent's model is clearly the best fit, and move routine work.
-- **Weigh each step's likely usage.** A long implementation or a wide audit uses far more than a short check, so move the heavy steps first.
-- **Keep the step's model when you move it,** if another allowed agent offers that model. Cursor lists Claude and GPT models under the same IDs as Claude Code and Codex, such as `claude-opus-5-5` and `gpt-6.2-sol`. Moving a step to Cursor then changes only its `agent`, plus its effort if Cursor lacks the same level; choose the nearest level Cursor lists. Otherwise choose the best comparable model.
-- **Use Cursor as the overflow** when other agents run short, since its limit is unknown. Say in your report that the moved steps use Cursor's allowance.
-- **Treat a missing figure, or one the helper couldn't read, as unknown, not as spare capacity.** Codex's figures more than a day old may understate its usage, if it has run elsewhere since.
+- **Claude Code's** figures are live. A limit named for one model, such as "Current week (Fable)", applies only to steps on that model; the others apply to every Claude Code step.
+- **Codex's** figures come from its latest session that recorded them. `ageHours` says how old they are; figures more than a day old may miss use since then. A `limitReached` value means Codex has hit a limit.
+- **Cursor's** CLI reports no usage, so its headroom is unknown.
+
+Limits belong to each agent's account, not to the machine. If the workflow will run on a machine signed in to other accounts, treat the figures as unknown. Treat a missing figure, or one the helper couldn't read, as unknown too, never as spare capacity.
+
+For each step, take its agent's most-used limit that applies to the step's model, then:
+
+- **Under 75%:** keep the step where it is.
+- **75% to 90%:** move it if it is heavy, such as a long implementation or a wide audit, and another allowed agent offers the same model. Keep light steps, since moving a short check saves little, and heavy steps whose model only this agent offers.
+- **90% or more, or a limit reached:** move it if another allowed agent can do it well, on the same model where one offers it, otherwise on the best comparable model. Keep only steps no other allowed agent can do well.
+
+Don't count on a limit resetting during the run. A step that runs out of allowance usually ends without its result, which pauses the run.
+
+Give a moved step the same effort and speed, or the nearest levels its new agent lists. Cursor offers the current Claude and GPT models under the IDs Claude Code and Codex use, such as `claude-opus-5-5` and `gpt-6.2-sol`, so moving a step to Cursor usually changes only its `agent`. When several agents could take a step, prefer one with known room over Cursor, and remember that steps moved to Cursor draw on Cursor's plan.
+
+The figures describe the moment you check, not when the user starts the workflow, so include them in your report with their reset times.
 
 ## The brief and step prompts
 
@@ -71,7 +84,7 @@ When discovery determines later work, define what findings block the requested o
 
 Each step agent may spawn subagents when they would help, within its permissions, budget and time limit. Herdr includes that permission at launch. Where the work benefits from independent investigation, name the concrete questions or disjoint work areas in the prompt and let the agent choose whether to delegate. The step agent verifies and integrates helper results, resolves discrepancies, and publishes the handoff. A helper can answer a question needed only by its parent. Give an output its own workflow step when another step needs a durable handoff or an independent retry. Honor any user request for solo work in the affected prompts.
 
-## Handoffs and execution settings
+## Handoffs
 
 Design handoffs from the receiving step’s point of view. For each proposed parent, identify what the receiver will do with its output. Record that choice in the saved definition.
 
@@ -80,11 +93,11 @@ Design handoffs from the receiving step’s point of view. For each proposed par
 - **Ordering only.** Keep the parent in `upstream` and set its `upstreamRequests` entry to JSON `null`. For example, Release can wait for Build while asking Tests for the exact failures that would block release.
 - **Default context.** Omit the parent’s entry when the receiver’s `upstreamContext` already fits. Use `files` for observed paths, `off` for scheduling alone, or `summary_files` for a handoff based on the receiver’s task preview. Steps that share neither data nor an ordering requirement can run independently.
 
-The runtime supplies result paths and handoff instructions. Each executor saves its full deliverable outside the project. Specify project-relative artifacts when the user wants files in the worktree. If an installed mod rejects `upstreamRequests` as an unsupported field, report the compatibility issue and preserve the intended routing.
+The runtime supplies result paths and handoff instructions. Each executor saves its full deliverable outside the project. Specify project-relative artifacts when the user wants files in the worktree.
 
-Use stable short step IDs, an acyclic `upstream` graph and only the agent program keys the user allowed. Select an appropriate model, speed and reasoning effort for every step using the target machine's installed capability catalog and the [execution selection guidance](references/workflow-input.md#execution-selection). Preserve explicit user choices and budget constraints. Write supported selections into each step's `model`, `modelMode`, `speed` and `reasoningEffort` fields; do not merely mention them in its prompt. Choose by the step's actual demands rather than leaving all steps on CLI defaults or assigning the most expensive settings uniformly. Leave a setting empty only when the user requested its configured default or the runtime cannot verify or pass an explicit choice; explain that fallback. Never invent model IDs, speed tiers, reasoning levels or CLI flags, or modify global CLI configuration.
+## Save the workflow
 
-Write a JSON definition containing `name`, `brief` and `steps` to a temporary file. Check it with this skill's helper, resolving the helper relative to this `SKILL.md`, then submit it:
+Write a JSON definition containing `name`, `brief` and `steps` to a temporary file, with stable short step IDs, an acyclic `upstream` graph and only the agent keys the user allowed. Check it with this skill's helper, resolving the helper relative to this `SKILL.md`, then submit it:
 
 ```sh
 python3 <skill-directory>/scripts/create_workflow.py --file /tmp/my-workflow.json --dry-run
@@ -95,4 +108,4 @@ The dry run writes nothing. Its `advice` flags long prompts, a long brief, text 
 
 The helper opens the Workflows panel in an already selected `herdr-workflows` layout, submits a unique request and waits for the mod's receipt. The workflow appears in Library; the current draft stays intact. If a different layout is selected, report the required layout switch rather than switching the user's entire workspace silently. Honor `HERDR_APP_HOME` or pass `--app-home` for a custom installation.
 
-Only report success after a `status: created` receipt acknowledges the exact input. Report the workflow name, step order/dependencies and that it is saved for review. Include a concise per-step table of agent, model, speed and reasoning effort, with a brief rationale for meaningful differences and any default/unsupported fallbacks. Give each allowed agent's usage in one line, and name the steps you moved off an agent because of it. If `available` is false, the request was accepted earlier but its workflow has since been removed; explain that rather than claiming a workflow is now available. On validation failure, correct the definition and submit a new request. On timeout or uncertain delivery, retry the original definition with the returned `--request-id` once; if it remains unacknowledged, report that ID and stop. Never overwrite `shared.json`, bypass the mod's validator or invoke `run`/`run-saved` just to create a workflow.
+Only report success after a `status: created` receipt acknowledges the exact input. Report the workflow name, step order/dependencies and that it is saved for review. Include a concise per-step table of agent, model, speed and reasoning effort, with a brief rationale for meaningful differences and any default/unsupported fallbacks. Give each allowed agent's usage and reset times in one line, and name each step you moved because of usage and the agent it moved to. If `available` is false, the request was accepted earlier but its workflow has since been removed; explain that rather than claiming a workflow is now available. On validation failure, correct the definition and submit a new request. On timeout or uncertain delivery, retry the original definition with the returned `--request-id` once; if it remains unacknowledged, report that ID and stop. Never overwrite `shared.json`, bypass the mod's validator or invoke `run`/`run-saved` just to create a workflow.

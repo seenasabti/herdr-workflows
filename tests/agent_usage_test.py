@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 
 HELPER = Path(__file__).resolve().parents[1] / "skills/herdr-workflows/scripts/agent_usage.py"
 USAGE = ("You are currently using your subscription to power your Claude Code usage\n\n"
@@ -50,16 +51,20 @@ class AgentUsageTests(unittest.TestCase):
         ])
         self.assertIn("subscription", claude["billing"])
 
-    def test_codex_limits_come_from_its_newest_session_and_a_past_reset_counts_as_zero(self):
+    def test_codex_limits_come_from_its_latest_recorded_figures_and_a_past_reset_counts_as_zero(self):
         now = int(time.time())
         limits = lambda used, resets: {"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {
             "primary": {"used_percent": used, "window_minutes": 300, "resets_at": resets},
             "secondary": {"used_percent": 40.0, "window_minutes": 10080, "resets_at": now + 7200},
             "plan_type": "pro", "rate_limit_reached_type": None}}}
-        self.session("older.jsonl", limits(99.0, now + 60), age=3600)
-        self.session("newer.jsonl", limits(10.0, now + 60), limits(55.0, now - 60), {"type": "event_msg", "payload": {}})
+        stamped = lambda event, hours: {"timestamp": datetime.fromtimestamp(now - hours * 3600, timezone.utc).isoformat().replace("+00:00", "Z"), **event}
+        self.session("older.jsonl", limits(99.0, now + 60), age=7200)
+        self.session("newer.jsonl", limits(10.0, now + 60), stamped(limits(55.0, now - 60), 2), {"type": "event_msg", "payload": {}}, age=600)
+        # A session that has just started has no figures yet, so the previous one's are used.
+        self.session("started.jsonl", {"type": "session_meta", "payload": {}})
         codex = self.report("codex")["codex"]
         self.assertTrue(codex["source"].endswith("newer.jsonl"))
+        self.assertAlmostEqual(codex["ageHours"], 2.0, delta=0.1)
         self.assertEqual(codex["plan"], "pro")
         self.assertEqual([(l["name"], l["usedPercent"]) for l in codex["limits"]], [("5-hour", 0.0), ("7-day", 40.0)])
         self.assertAlmostEqual(codex["limits"][1]["resetsInHours"], 2.0, delta=0.1)
