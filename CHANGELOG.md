@@ -19,6 +19,7 @@ The version is in `mods/herdr-workflows/mod.json`, and `package.json` matches it
 - A handoff note to a consumer can hold 4,000 characters, up from 1,800, so a planning step can give each consumer its decisions and starting files.
 - The `herdr-workflows` skill writes the shared background into the brief and keeps step prompts to each step's scope, binding decisions, starting files and checks. It cites long documents by section, sizes steps by what they must read, and has a plan or audit step hand each consumer a map of the code.
 - The skill asks which installed agents a workflow may use, then gives each step the best model for its job among those agents, comparing across agents. Its report lists each step's agent.
+- The skill checks each allowed agent's remaining usage with `scripts/agent_usage.py` before assigning steps. It moves heavy steps off an agent that is near a limit, keeping the same model through Cursor when it offers it. Claude Code's figures come live from `claude -p /usage`, which doesn't call the model; Codex's come from its newest session. Cursor reports no usage, so it takes the overflow.
 
 - Result files are the only way a step's result is captured. Runs started before file results existed, and settings from before the `herdr-workflows` rename, are no longer read.
 - Run history keeps a step's result metadata, not its text. Activity reads an archived result from Herdr's app data when you open it. On a typical history this makes the saved run state about 70% smaller, so each update re-renders less.

@@ -17,7 +17,24 @@ Read [references/workflow-input.md](references/workflow-input.md) for execution 
 
 Which agents a workflow may use is the user's decision: each has its own subscription, cost and data rules. Unless the request already names them, ask before choosing execution settings. Read the target machine's capabilities first (see [execution selection](references/workflow-input.md#execution-selection)), then ask one question listing every installed agent by name, so the user can allow several. Mark an agent that can't run steps yet and say what fixes it, such as Cursor with `statusHook: false`. If the user can't be asked, use only the agent you are running as and say so in your report. Ask about agents once per workflow, together with any other question you need, not step by step.
 
-Then give each step the best model among the allowed agents for its job, using the [execution selection](references/workflow-input.md#execution-selection) guidance. Compare models across all the allowed agents, not only within one. A step that has to weigh conflicting evidence needs the strongest reasoning model available. A mechanical edit, or a check whose answer is plain, does well on a fast, inexpensive one. When the same model is offered by more than one allowed agent, prefer its maker's own CLI, unless the user prefers otherwise. For example, prefer Claude Code for a Claude model and Codex for an OpenAI model. Cursor then fills in model families that no other allowed agent offers.
+Then give each step the best model among the allowed agents for its job, using the [execution selection](references/workflow-input.md#execution-selection) guidance. Compare models across all the allowed agents, not only within one. A step that has to weigh conflicting evidence needs the strongest reasoning model available. A mechanical edit, or a check whose answer is plain, does well on a fast, inexpensive one. When the same model is offered by more than one allowed agent, prefer its maker's own CLI, unless the user prefers otherwise or its usage is running out. For example, prefer Claude Code for a Claude model and Codex for an OpenAI model. Cursor then fills in model families that no other allowed agent offers.
+
+### Spread the load by remaining usage
+
+Before assigning steps, check how much of each allowed agent's allowance is left:
+
+```sh
+python3 <skill-directory>/scripts/agent_usage.py --agents claude,codex,cursor
+```
+
+List only the allowed agents. The figures come from each agent's own CLI or files. Claude Code's are live, from its `/usage` command, which doesn't call the model. Codex's are from its newest session; `ageHours` says how old they are. Cursor's CLI doesn't report usage, so its headroom is unknown. Then:
+
+- **At 90% or more** of a limit that won't reset before the workflow is likely to finish, give that agent only the steps nothing else can do. Estimate the finish time from the step count and their timeouts.
+- **From 75% to 90%,** keep the steps where that agent's model is clearly the best fit, and move routine work.
+- **Weigh each step's likely usage.** A long implementation or a wide audit uses far more than a short check, so move the heavy steps first.
+- **Keep the step's model when you move it,** if another allowed agent offers that model. Cursor lists Claude and GPT models under the same IDs as Claude Code and Codex, such as `claude-opus-5-5` and `gpt-6.2-sol`. Moving a step to Cursor then changes only its `agent`, plus its effort if Cursor lacks the same level; choose the nearest level Cursor lists. Otherwise choose the best comparable model.
+- **Use Cursor as the overflow** when other agents run short, since its limit is unknown. Say in your report that the moved steps use Cursor's allowance.
+- **Treat a missing figure, or one the helper couldn't read, as unknown, not as spare capacity.** Codex's figures more than a day old may understate its usage, if it has run elsewhere since.
 
 ## The brief and step prompts
 
@@ -78,4 +95,4 @@ The dry run writes nothing. Its `advice` flags long prompts, a long brief, text 
 
 The helper opens the Workflows panel in an already selected `herdr-workflows` layout, submits a unique request and waits for the mod's receipt. The workflow appears in Library; the current draft stays intact. If a different layout is selected, report the required layout switch rather than switching the user's entire workspace silently. Honor `HERDR_APP_HOME` or pass `--app-home` for a custom installation.
 
-Only report success after a `status: created` receipt acknowledges the exact input. Report the workflow name, step order/dependencies and that it is saved for review. Include a concise per-step table of agent, model, speed and reasoning effort, with a brief rationale for meaningful differences and any default/unsupported fallbacks. If `available` is false, the request was accepted earlier but its workflow has since been removed; explain that rather than claiming a workflow is now available. On validation failure, correct the definition and submit a new request. On timeout or uncertain delivery, retry the original definition with the returned `--request-id` once; if it remains unacknowledged, report that ID and stop. Never overwrite `shared.json`, bypass the mod's validator or invoke `run`/`run-saved` just to create a workflow.
+Only report success after a `status: created` receipt acknowledges the exact input. Report the workflow name, step order/dependencies and that it is saved for review. Include a concise per-step table of agent, model, speed and reasoning effort, with a brief rationale for meaningful differences and any default/unsupported fallbacks. Give each allowed agent's usage in one line, and name the steps you moved off an agent because of it. If `available` is false, the request was accepted earlier but its workflow has since been removed; explain that rather than claiming a workflow is now available. On validation failure, correct the definition and submit a new request. On timeout or uncertain delivery, retry the original definition with the returned `--request-id` once; if it remains unacknowledged, report that ID and stop. Never overwrite `shared.json`, bypass the mod's validator or invoke `run`/`run-saved` just to create a workflow.
