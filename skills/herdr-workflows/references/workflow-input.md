@@ -132,7 +132,7 @@ In this example, finding and operating the control calls for different evidence 
 | Field | Contract |
 | --- | --- |
 | `name` | Nonblank workflow name, at most 160 characters. |
-| `brief` | Optional background every step receives before its own prompt, at most 4,000 characters. Aim for under 2,000: the project and outcome, branch and base revision, build and test commands, shared rules, and where a plan or spec lives. |
+| `brief` | Optional background every step receives before its own prompt, at most 4,000 characters. Keep it under 2,500, where the dry run warns: the project and outcome, branch and base revision, build and test commands, shared rules, and where a plan or spec lives. |
 | `steps` | 1–50 step objects. |
 | `id` | Unique step ID: letters, digits, `_` or `-`, at most 64 characters. No `constructor`, `prototype` or `__proto__`. |
 | `name` (step) | Nonblank, at most 120 characters. |

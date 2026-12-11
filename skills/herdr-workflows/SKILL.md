@@ -53,7 +53,7 @@ The figures describe the moment you check, not when the user starts the workflow
 
 Each step runs in a fresh agent session, without the creator's conversation. Its CLI fills part of the context window before the task arrives, and everything the step reads afterwards competes for the rest. When the window fills, the session compacts and loses detail, which costs quality. Give each step what it needs to be correct, in the form that costs least to use.
 
-Write the background every step needs once, in the workflow's `brief`. Herdr adds it to each step's task. Keep it under about 2,000 characters; the limit is 4,000. Include the project and overall outcome, the branch and base revision, the commands to build and test, shared rules and locks, and where an authoritative plan or spec lives. Leave out anything only some steps need.
+Write the background every step needs once, in the workflow's `brief`. Herdr adds it to each step's task. Keep it under 2,500 characters, the point at which the helper's dry run warns; the hard limit is 4,000. Include the project and overall outcome, the branch and base revision, the commands to build and test, shared rules and locks, and where an authoritative plan or spec lives. Leave out anything only some steps need. When a rule applies to a group of steps, such as every audit step, write it once in the brief as one short line that names the group, rather than repeating it in each prompt: the dry run flags text repeated in three or more prompts.
 
 Start each step prompt with a standalone `TL;DR:` line. In one sentence of up to 180 characters, say what this step will do and what it will produce or verify. Herdr shows that line on node hover and in the Activity step preview. Put the full instructions in the next paragraph, aiming for under 3,000 characters. Assign the step's exact scope and supply:
 
@@ -69,6 +69,10 @@ Point to long documents by section. "Read §4 and §7 of docs/plan.md" lets a st
 Build the graph around the inputs each step needs. Independent audits can start together. If they share a prerequisite, make both its children. Connect synthesis to every producer whose evidence it needs. Herdr can run up to four ready steps per run, with saved order breaking ties. Each step shares the selected worktree and receives automatic context only from direct parents.
 
 Give concurrent edits disjoint file ownership. Add a dependency when steps may change the same files, consume unfinished work, or contend for the same test environment. Preserve the user's sequence and let them choose the worktree when running.
+
+Disjoint files are not always enough in a shared worktree. A step's build or type-check reads code another running step is halfway through changing, such as a shared package one step edits while another step's app imports it. Either add a dependency between them, or tell each step that a failure in files it doesn't own means wait and rerun, never fix them. When several steps write to one shared document, such as a plan, give each step its own section, and have it commit only that file right after editing it, waiting while the file holds another step's uncommitted change.
+
+A started workflow runs to its final product without a person. No step waits for, polls for or asks for a person's action, such as merging a pull request, deploying, approving, or running a check on production. When later work depends on such an action, build on the unfinished result instead: stack the next branch on the open pull request's branch, or take what you need from that branch. Put every action a person must take in the deliverable's release plan: the separate pull requests, their merge order, and what a person checks or does before and after each merge.
 
 ## Sizing steps and handoffs
 
