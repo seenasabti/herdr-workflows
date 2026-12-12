@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 const { reset, state, uiActions } = await import('./herdr-stub.js');
 const { pathTo, pointerClick, Textarea, TextareaState, div } = await import('./gpui-stub.js');
 const { default: Workflows } = await import('../mods/herdr-workflows/main.js');
+const { workflow: newWorkflow } = await import('../mods/herdr-workflows/graph.js');
 const { Runner, LIBRARY, DRAFT, RUNS, DELETIONS } = await import('../mods/herdr-workflows/runner.js');
 const { GraphState } = await import('../mods/herdr-workflows/hosting.js');
 const { button } = await import('../mods/herdr-workflows/ui.js');
@@ -14,7 +15,7 @@ function setup(open = false) {
   const draft = workflow('draft', 'Unsaved work'), target = workflow('six-step'), other = workflow('five-step');
   state.set(LIBRARY, [other, target]); state.set(DRAFT, draft); state.set(RUNS, []);
   const view = Object.assign(Object.create(Workflows.prototype), { w: structuredClone(draft), selected: draft.steps[0].id,
-    library: open, mode: 'runs', width: 420, runner: new Runner(), graphState: new GraphState(),
+    library: open, mode: 'runs', width: 420, agents: [{ key: 'codex' }], runner: new Runner(), graphState: new GraphState(),
     graphScroll: { scroll_to_item() {} }, detailsScroll: { scroll_to_item() {} },
     inputs: Object.fromEntries(['workflow', 'brief', 'name', 'prompt', 'model', 'timeout'].map(key => [key, { set_value() {} }])) });
   return { view, draft, target, other };
@@ -71,6 +72,66 @@ test('a saved row survives mouse-down and opens the exact ID on release, preserv
   assert.deepEqual(state.get(LIBRARY).find(w => w.id === draft.id), draft);
   assert.deepEqual(state.get(LIBRARY).find(w => w.id === other.id), other);
   assert.deepEqual(state.get(RUNS), []); assert.deepEqual(uiActions, []);
+});
+
+test('opening a saved row skips the blank draft left after deleting the current workflow', () => {
+  const { view, target, other } = setup(true);
+  view.host = { floating: false };
+  view.machine = null;
+  state.set(DRAFT, null);
+  view.runner.completeDeletion(view.w.id);
+  view.render({ notify() {} });
+  assert.equal(state.get(DRAFT).steps[0].agent, 'codex');
+  const menu = menuFor(view);
+  pointerClick(menu, find(menu, 'wf-load-' + target.id));
+  assert.deepEqual(state.get(DRAFT), target);
+  assert.deepEqual(state.get(LIBRARY), [other, target]);
+});
+
+test('New and the starter do not collect blank drafts, including one restored with an agent', () => {
+  const { view, other, target } = setup();
+  view.load(newWorkflow());
+  view.newWorkflow();
+  view.newWorkflow();
+  view.w.steps[0].modelMode = 'default';
+  view.draft();
+  view.load(state.get(DRAFT));
+  view.starter();
+  assert.equal(view.w.steps.length, 3);
+  assert.deepEqual(state.get(LIBRARY), [other, target]);
+});
+
+test('switching preserves partial drafts, including single edits and a brief without steps', () => {
+  for (const edit of [
+    w => { w.name = 'Release'; },
+    w => { w.brief = 'Use the staging environment.'; },
+    w => { w.steps = []; w.brief = 'Plan the migration.'; },
+    w => { w.steps[0].name = 'Inspect'; },
+    w => { w.steps[0].prompt = 'Check the diff.'; },
+    w => { w.steps[0].model = 'custom-model'; },
+    w => { w.steps[0].timeout = 12; },
+    w => { w.steps.push(newWorkflow().steps[0]); }
+  ]) {
+    const { view } = setup(), draft = newWorkflow('codex');
+    edit(draft);
+    view.load(draft);
+    view.newWorkflow();
+    assert.deepEqual(state.get(LIBRARY)[0], draft);
+  }
+});
+
+test('explicit Save still keeps a blank workflow', () => {
+  const { view } = setup(), draft = newWorkflow();
+  view.load(draft);
+  view.save();
+  assert.deepEqual(state.get(LIBRARY)[0], draft);
+});
+
+test('duplicating a blank draft saves only the requested copy', () => {
+  const { view, other, target } = setup();
+  view.load(newWorkflow());
+  view.duplicate();
+  assert.deepEqual(state.get(LIBRARY), [view.w, other, target]);
 });
 
 test('pressing blank Library content does not toggle the trigger', () => {

@@ -29,6 +29,7 @@ The version is in `mods/herdr-workflows/mod.json`, and `package.json` matches it
 
 ### Fixed
 
+- Switching workflows no longer adds the editor’s blank one-step draft to Library, including after a deletion. A draft with just a brief is now kept.
 - Long Agent, Model, Speed and Effort lists scroll. Their rows no longer shrink to fit a maximum height, which left nothing to scroll. A list opens at the selected option, and the arrow, Page Up/Down, Home and End keys keep the highlighted option in view.
 - A launch error whose message mentions "blocked" no longer marks the step **Needs input**. Only a CLI that Core reports as blocked does.
 - A cycle elsewhere in the workflow no longer disables every connection in **Wait for other steps**. Only connections that would close a cycle are disabled.

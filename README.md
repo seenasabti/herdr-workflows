@@ -55,7 +55,9 @@ Open **Brief for every step** under the workflow name to write the background ev
 
 Hover over a step in Graph or List to read its prompt preview. Expand a run in **Activity** to see the preview captured for each step. To write your own summary, start the prompt with `TL;DR:` and a short sentence on the same line. Prompts without one show a short excerpt.
 
-Open **Library** to select a saved workflow. Opening preserves the previous draft in Library and does not start a run. The saved list scrolls within a bounded area, with a visible scrollbar; the header and New workflow/Duplicate actions stay outside it.
+Open **Library** to select a saved workflow without starting a run. Switching workflows saves your edits in Library and skips the blank **Untitled workflow** with its empty **New step**. If you’ve only picked an agent, use **Save** to keep that choice.
+
+The saved list scrolls within a bounded area, with a visible scrollbar. **New workflow** and **Duplicate** stay outside the list.
 
 Drag the divider between the workflow map and step settings to adjust their heights. The split is remembered in both Graph and List views.
 

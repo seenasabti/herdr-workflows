@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, v_resizable, resizable_panel, ScrollHandle, InputState, TextareaState } from "gpui-base";
 import { shared, setShared, spaces, checking, nextCommand, focused, props } from "herdr";
-import { copy, uid, step, workflow, starterWorkflow, validate, ordered, reorderSteps, restoreRemovedStep } from "./graph.js";
+import { copy, uid, step, workflow, isBlankDraft, starterWorkflow, validate, ordered, reorderSteps, restoreRemovedStep } from "./graph.js";
 import { statusIs, UNFINISHED } from "./status.js";
 import { Runner } from "./runner.js";
 import { RUNS, CAPS, LIBRARY, DRAFT } from "./keys.js";
@@ -138,7 +138,7 @@ export default class Workflows extends View {
       this.runner.start(this.w, this.agents); this.error = null; this.mode = "runs"; this.runner.tick(cx);
     } catch (e) { this.error = String(e.message ?? e); }
   }
-  keepDraft() { if (!this.runner.deletion(this.w.id) && (this.w.steps.length || this.w.name !== "Untitled workflow")) this.save(); }
+  keepDraft() { if (!this.runner.deletion(this.w.id) && !isBlankDraft(this.w)) this.save(); }
   newWorkflow() { this.keepDraft(); this.load(workflow(this.agents[0]?.key)); this.mode = "edit"; this.library = false; }
   starter() {
     this.keepDraft(); this.load(starterWorkflow(this.agents[0]?.key)); this.mode = "edit"; this.library = false;

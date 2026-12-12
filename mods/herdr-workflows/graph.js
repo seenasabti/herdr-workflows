@@ -10,11 +10,21 @@ export function hasUnfinishedRun(runs, workflow, space, exceptId) {
   return runs.some(r => r.id !== exceptId && r.workflow === workflow && r.space === space && !r.cancelled
     && r.steps.some(s => UNFINISHED.includes(s.status)));
 }
+const UNTITLED = "Untitled workflow", NEW_STEP = "New step";
+const STEP_DEFAULTS = { model: "", speed: "", reasoningEffort: "", upstreamContext: "summary_files", timeout: 30 };
 export function step(agent = "") {
-  return { id: uid(), name: "New step", prompt: "", agent, model: "", speed: "", reasoningEffort: "", upstream: [], upstreamContext: "summary_files", timeout: 30 };
+  return { id: uid(), name: NEW_STEP, prompt: "", agent, ...STEP_DEFAULTS, upstream: [] };
 }
 export function workflow(agent = "") {
-  return { id: uid(), name: "Untitled workflow", steps: [step(agent)] };
+  return { id: uid(), name: UNTITLED, steps: [step(agent)] };
+}
+// New and the draft shown after deletion can already have an agent.
+export function isBlankDraft({ name, brief, steps }) {
+  if (name.trim() !== UNTITLED || brief?.trim() || steps.length > 1) return false;
+  const [s] = steps;
+  if (!s) return true;
+  return s.name.trim() === NEW_STEP && !s.prompt.trim() && !s.upstream.length && (s.modelMode ?? "default") === "default"
+    && Object.entries(STEP_DEFAULTS).every(([key, value]) => s[key] === value);
 }
 // An editable example. Each step's result reaches the steps that wait for
 // it, so nothing is written into the project except the change itself.
