@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const { reset, saveAgentResult, state } = await import('./herdr-stub.js');
+const { reset, saveAgentResult, setTabs, state, uiActions } = await import('./herdr-stub.js');
 const { Runner, DELETIONS } = await import('../mods/herdr-workflows/runner.js');
+const { nameOpenStepTabs } = await import('../mods/herdr-workflows/tab-names.js');
 const agents = [{ key: 'codex', name: 'Codex', installed: true, run: ['codex'] }];
 const definition = { id: 'delivery-workflow', name: 'Delivery check', steps: ['a', 'b'].map((id, i) => ({ id, name: id, agent: 'codex', model: '', prompt: 'TASK ' + id, upstream: i ? ['a'] : [], upstreamContext: 'off', timeout: 40 })) };
 const result = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
@@ -19,6 +20,7 @@ function fixture(options = {}, workflow = definition) {
     calls.push({ cmd, args, settings });
     if (cmd === 'herdr-app') {
       const address = 't' + ++tabs; records.set(address, { address, state: 'live', labels: {} });
+      options.onOpen?.({ id: 'tab' + tabs, name: JSON.parse(args[2]).name }, address);
       return result({ terminal: address, tab: 'tab' + tabs });
     }
     if (cmd === 'sh') return result({});
@@ -42,6 +44,58 @@ function fixture(options = {}, workflow = definition) {
   const runner = new Runner(), run = runner.start(workflow, agents), ctx = context();
   return { runner, run, calls, records, delivered, ...ctx, counts: () => ({ waits, sends, tabs }) };
 }
+
+test('parallel tabs lead with Activity numbers and step names, including a fresh attempt', async () => {
+  const workflow = { ...definition, name: 'Release the product', steps: [
+    { ...definition.steps[1], name: 'Publish' },
+    { ...definition.steps[0], name: '  Review\n changes  ' },
+    { ...definition.steps[0], id: 'c', name: 'Review changes' }
+  ] };
+  const tabs = [];
+  const f = fixture({ onOpen(tab) { tabs.push(tab); setTabs(tabs); } }, workflow);
+  f.runner.tick(f.cx); await f.flush();
+  const titles = () => uiActions.filter(a => a.name === 'tab.rename').map(a => a.args);
+  assert.deepEqual(titles(), [
+    { id: 'tab1', name: '01 · Review changes · Release the product' },
+    { id: 'tab2', name: '03 · Review changes · Release the product' }
+  ]);
+  f.runner.tick(f.cx); await f.flush();
+  assert.equal(titles()[2].name, '02 · Publish · Release the product');
+  f.runner.retry(f.run.id, 'b', f.cx, true); await f.flush();
+  f.runner.tick(f.cx); await f.flush();
+  assert.deepEqual(titles()[3], { id: 'tab4', name: '02 · Publish (attempt 2) · Release the product' });
+  assert.equal(f.delivered.length, 4);
+});
+
+test('only an original generated name on the recorded tab can be replaced, including after reload', async () => {
+  const f = fixture({ onOpen(tab) { setTabs([{ ...tab, name: 'My custom title' }]); } });
+  f.runner.tick(f.cx); await f.flush();
+  assert.deepEqual(uiActions, []);
+  const run = f.runner.get(f.run.id), step = run.steps[0];
+  step.tabName = 'Delivery check · a · old-id';
+  setTabs([{ id: step.tab, name: 'My custom title' }, { id: 'other', name: step.tabName }]);
+  nameOpenStepTabs([run]);
+  assert.deepEqual(uiActions, []);
+  setTabs([{ id: step.tab, name: step.tabName }]);
+  nameOpenStepTabs([run]);
+  assert.deepEqual(uiActions, [{ kind: 'command', name: 'tab.rename', args: { id: 'tab1', name: '01 · a · Delivery check' } }]);
+});
+
+test('a lost launch reply leaves a unique name for cancellation, even beside a matching readable title', async () => {
+  const f = fixture({ onOpen(tab, terminal) {
+    setTabs([{ id: 'other', name: '01 · a · Delivery check' }, tab], [
+      { tab: 'other', terminal: 'unrelated' }, { tab: tab.id, terminal }
+    ]);
+    throw new Error('Lost reply');
+  } });
+  f.runner.tick(f.cx); await f.flush();
+  const step = f.runner.get(f.run.id).steps[0];
+  assert.equal(step.launchUnresolved, true);
+  assert.deepEqual(uiActions, []);
+  f.runner.cancel(f.run.id, f.cx); await f.flush();
+  assert.equal(f.runner.get(f.run.id).steps[0].terminal, 't1');
+  assert.equal(f.records.get('t1').state, 'finished');
+});
 
 for (const stream of ['stderr', 'stdout']) test(`a structured zero-input ${stream} rejection re-waits and delivers once in the same tab`, async () => {
   const f = fixture({ send: count => count === 1 ? rejected(stream) : result({ turn: 5, wait: { ended: true, reason: 'status', status: 'done', turn: 6 } }) });

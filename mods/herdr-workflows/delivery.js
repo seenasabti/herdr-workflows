@@ -1,4 +1,6 @@
+import { spaces } from "herdr";
 import { uid, occupiesSlot, completed } from "./graph.js";
+import { renameStepTab, stepTabTitle } from "./tab-names.js";
 import { statusIs } from "./status.js";
 import { stepKey } from "./keys.js";
 import { json, message, rejectedWithoutTyping, startupOutputUnsettled, parentReply, settledParentTurn } from "./core.js";
@@ -34,7 +36,9 @@ export const delivery = {
       this.save(run);
     }
     const attempt = queued.attempt;
-    const tabName = `${run.name} · ${queued.name} · ${uid()}`;
+    // Keep a unique lookup key for adoptStepTab until we have both IDs.
+    const title = stepTabTitle(run, queued);
+    const tabName = `${title} · ${uid()}`;
     this.busy.add(stepKey(id, sid));
     this.update(id, sid, { status: "launching", launched: null, launchPending: false, tabName, detail: "Preparing the step for launch…" });
     cx.spawn(async cx => {
@@ -62,11 +66,14 @@ export const delivery = {
           if (!preparing()) return;
           this.update(id, sid, { launched: Date.now(), launchPending: true, argv, detail: "Opening a fresh agent tab…" });
           spawnRequested = true;
-          return json("herdr-app", ["do", "tab.new", JSON.stringify({ name: tabName, space: r.space, folder: r.folder, argv, focus: false })], 90000);
+          const opened = await json("herdr-app", ["do", "tab.new", JSON.stringify({ name: tabName, space: r.space, folder: r.folder, argv, focus: false })], 90000);
+          if (!opened?.terminal || !opened.tab) throw new Error("Herdr did not return the new tab and terminal. Inspect the tab list before retrying.");
+          this.update(id, sid, { tab: opened.tab, terminal: opened.terminal, launchUnresolved: false });
+          const current = spaces().find(space => space.id === r.space)?.tabs.find(t => t.id === opened.tab);
+          renameStepTab(current, tabName, title);
+          return opened;
         });
         if (tab === undefined) return;
-        if (!tab?.terminal || !tab.tab) throw new Error("Herdr did not return the new tab and terminal. Inspect the tab list before retrying.");
-        this.update(id, sid, { tab: tab.tab, terminal: tab.terminal, launchUnresolved: false });
         if (this.get(id)?.steps.find(s => s.id === sid)?.status === "timing_out") { this.stopTimedOut(id, sid, cx); return; }
         // Label the exact attempt before submitting; assists inspection and duplicate diagnosis.
         await json("hc", ["label", tab.terminal, `${label("workflow")}=${r.workflow}`, `${label("run")}=${id}`, `${label("step")}=${sid}`, `${label("attempt")}=${s.attempt}`]);

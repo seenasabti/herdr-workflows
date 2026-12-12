@@ -4,6 +4,7 @@ import { shared, setShared, spaces, checking, nextCommand, focused, props } from
 import { copy, uid, step, workflow, isBlankDraft, starterWorkflow, validate, ordered, reorderSteps, restoreRemovedStep } from "./graph.js";
 import { statusIs, UNFINISHED } from "./status.js";
 import { Runner } from "./runner.js";
+import { nameOpenStepTabs } from "./tab-names.js";
 import { RUNS, CAPS, LIBRARY, DRAFT } from "./keys.js";
 import { discover, AGENTS_MAX_AGE } from "./discovery.js";
 import { workflowTheme, icon, tint, button, label, hint, runStatus } from "./ui.js";
@@ -55,7 +56,10 @@ export default class Workflows extends View {
     this.populate();
     if (this.graphState.sync(this)) this.populate();
     if (checking()) return;
-    if (!this.host.floating) this.refresh(cx);
+    if (!this.host.floating) {
+      nameOpenStepTabs(this.runner.all());
+      this.refresh(cx);
+    }
     cx.timer.every(2000, cx => {
       this.host.heartbeat();
       if (this.host.floating) return;

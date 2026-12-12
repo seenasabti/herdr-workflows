@@ -47,6 +47,8 @@ Workflows follows the active Herdr theme. Selected steps and their connections u
 
 Each agent’s sidebar row, tab and pane header share a tint drawn from the theme’s terminal palette. Switching themes updates all three together. Switch back and the agent gets its previous tint. On the first upgrade, existing agents may change color as Workflows moves them to the active palette.
 
+Workflow tabs show the step number from Activity, the step name and the workflow name, as in `02 · Build · Release`. Retries and reruns include the attempt number. Hover over a tab to read the full title or double-click to give it your own name.
+
 1. Open **Workflows** and create a workflow, or try the **Plan → Build → Review** starter.
 2. Select each step to configure its prompt and agent. Open **Wait for other steps** and connect the prerequisites. For each connected parent, choose **Request evidence** to enter a question, **Wait only** to enforce order, or **Default** to use the step’s upstream context setting. For example, Release can ask Tests for failing test names while waiting for Build to finish.
 3. Use the **Save icon**, then **Run** in your selected space and worktree. Follow progress in **Activity**.

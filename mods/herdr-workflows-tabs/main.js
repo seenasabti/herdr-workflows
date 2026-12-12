@@ -111,6 +111,7 @@ export default class Tabs extends View {
       const pastel = agentPastel(program, lead?.terminal, t, c.active);
       const name = label(c, lead);
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
+        .when(c.named, el => el.tooltip(name))
         // A rename or status dot on this or an earlier tab can push the active one out.
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
         .border(1).border_color(pastel?.border ?? (c.active ? t.border : t.chrome))

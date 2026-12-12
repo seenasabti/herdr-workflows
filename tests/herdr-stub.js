@@ -1,6 +1,8 @@
 export const state = new Map();
 export const files = new Map();
 export const uiActions = [];
+let tabSnapshot = [], paneSnapshot = [];
+export function setTabs(tabs, panes = []) { tabSnapshot = tabs; paneSnapshot = panes; }
 export let handler = async () => { throw new Error('Unexpected exec'); };
 const defaultLayout = () => ({ id: 'panel', hidden: false, children: [{ id: 'panel-body', active: 'herdr-workflows' }] });
 let terminalSnapshot = [], machineSnapshot = [{ name: null, layout: 'ready' }], layoutSnapshot = defaultLayout(), fileReader = null, agentList = [], appHomeFolder = '/app/herdr';
@@ -9,6 +11,7 @@ export const sent = new Map();
 export const sentPrompt = terminal => sent.get(terminal);
 export function reset(h, { coreChildWait = false } = {}) {
   state.clear(); files.clear(); uiActions.length = 0; sent.clear();
+  setTabs([]);
   const latest = new Map();
   const checkingParent = new Set();
   const response = data => ({ code: 0, stdout: JSON.stringify(data), stderr: '' });
@@ -35,9 +38,9 @@ export const exec = (...args) => handler(...args);
 export const shared = key => structuredClone(state.get(key));
 export const setShared = (key, value) => state.set(key, structuredClone(value));
 export const checking = () => false;
-export const spaces = () => [{ id: 'space', name: 'Test', folder: '/worktree', machine: null, active: true, tabs: [] }];
+export const spaces = () => [{ id: 'space', name: 'Test', folder: '/worktree', machine: null, active: true, tabs: structuredClone(tabSnapshot) }];
 export const focused = () => ({ space: 'space', cwd: '/worktree' });
-export const panes = () => [];
+export const panes = () => structuredClone(paneSnapshot);
 export const terminals = () => structuredClone(terminalSnapshot);
 export const machines = () => structuredClone(machineSnapshot);
 export const knownAgents = async () => structuredClone(agentList);

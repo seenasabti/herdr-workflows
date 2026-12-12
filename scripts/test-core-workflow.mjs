@@ -18,20 +18,20 @@ const stubURL = pathToFileURL(join(repo, 'tests/herdr-stub.js')).href;
 const adapter = join(root, 'adapter.mjs');
 await writeFile(adapter, [
   `export * from ${JSON.stringify(stubURL)};`,
-  `import {files} from ${JSON.stringify(stubURL)};`,
+  `import {files, spaces as stubSpaces} from ${JSON.stringify(stubURL)};`,
   `import {readFile} from 'node:fs/promises';`,
   `export const readTextFile = async path => files.has(path) ? files.get(path) : readFile(path,'utf8').catch(error => { if(error.code==='ENOENT') return null; throw error; });`,
   `export const appHome = () => ${JSON.stringify(join(root, 'app'))};`,
   `export const focused = () => ({space:'test-space',cwd:${JSON.stringify(project)}});`,
-  `export const spaces = () => [{id:'test-space',name:'Isolated Core test',folder:${JSON.stringify(project)},machine:null,active:true,tabs:[]}];`
+  `export const spaces = () => [{...stubSpaces()[0],id:'test-space',name:'Isolated Core test',folder:${JSON.stringify(project)}}];`
 ].join('\n'));
 registerHooks({ resolve(specifier, context, next) {
   return specifier === 'herdr' ? { url: pathToFileURL(adapter).href, shortCircuit: true } : next(specifier, context);
 } });
-const { reset, state, files, setFileWriter } = await import(stubURL);
+const { reset, state, files, setFileWriter, setTabs, uiActions } = await import(stubURL);
 const { consumeCreationRequest, creationPaths } = await import('../mods/herdr-workflows/creation.js');
 const { Runner, LIBRARY } = await import('../mods/herdr-workflows/runner.js');
-const created = [], logs = new Map(), submitted = new Map(), terminalReads = [], helperWaits = [], startupRefusals = [];
+const created = [], tabs = [], logs = new Map(), submitted = new Map(), terminalReads = [], helperWaits = [], startupRefusals = [];
 const core = async args => JSON.parse((await execute('hc', args, { timeout: 15000 })).stdout);
 
 await execute('git', ['init', '--quiet', project]);
@@ -43,7 +43,9 @@ reset(async (command, args, options = {}) => {
     assert.equal(spec.folder, project);
     const terminal = await core(['run', '--bg', '--json', '--no-parent', '--no-notify', '--cwd', project, '--', 'python3', fixture, log, ...(created.length === 0 ? ['--busy-startup'] : [])]);
     created.push(terminal.address); logs.set(terminal.address, log);
-    return { code: 0, stdout: JSON.stringify({ terminal: terminal.address, tab: 'test-' + created.length }), stderr: '' };
+    const tab = 'test-' + created.length;
+    tabs.push({ id: tab, name: spec.name }); setTabs(tabs);
+    return { code: 0, stdout: JSON.stringify({ terminal: terminal.address, tab }), stderr: '' };
   }
   const sending = command === 'hc' && args[0] === 'send';
   if (command === 'hc' && args[0] === 'read') terminalReads.push(args);
@@ -91,12 +93,15 @@ try {
   assert.ok(startupRefusals.every(args => args.at(-2) === created[0] && args.at(-1) === submitted.get(created[0])),
     'A refused startup send must retry the same prompt in the same terminal.');
   assert.equal(terminalReads.length, 0, 'Result collection must not scrape terminal output');
+  const titles = new Map(uiActions.filter(action => action.name === 'tab.rename').map(({ args }) => [args.id, args.name]));
+  const reports = await Promise.all(result.steps.map(step => readFile(step.handoff.path, 'utf8')));
   const received = await Promise.all(result.steps.map(async step => JSON.parse(await readFile(logs.get(step.terminal), 'utf8')).prompt));
   for (let i = 0; i < received.length; i++) {
+    assert.equal(titles.get(result.steps[i].tab), `0${i + 1} · ${steps[i].name} · ${run.name}`);
     const delivered = received[i].replaceAll('\r', '');
     const envelope = /^<hc from="[^"<>\n]+">([\s\S]*)<\/hc>$/.exec(delivered);
     assert.equal(envelope ? envelope[1] : delivered, submitted.get(result.steps[i].terminal).replaceAll('\r', ''));
-    assert.match(result.steps[i].handoff.summary, new RegExp('RESULT_' + steps[i].id));
+    assert.match(reports[i], new RegExp('RESULT_' + steps[i].id));
     assert.equal(result.steps[i].handoff.resultSource.kind, 'result_file');
   }
   assert.match(received[1], /RESULT_map for audit/);
@@ -111,14 +116,14 @@ try {
   assert.ok(helperWaits.some(wait => wait.terminal === result.steps[1].terminal && !wait.ended && wait.children.some(child => child.reason === 'running')),
     'The runner must keep the audit open while its linked helper is working.');
   const delegated = await readFile(logs.get(result.steps[1].terminal) + '.evidence', 'utf8');
-  assert.match(result.steps[1].handoff.result, new RegExp(delegated));
+  assert.match(reports[1], new RegExp(delegated));
   assert.ok(received[3].includes(delegated), 'The report must receive the evidence verified by the audit parent.');
   const final = result.steps.at(-1).handoff;
   assert.equal(final.fileSaved, true);
-  assert.match(await readFile(final.path, 'utf8'), /END_RESULT_report/);
+  assert.match(reports.at(-1), /END_RESULT_report/);
   assert.equal(await readFile(join(project, 'README.md'), 'utf8'), '# Isolated workflow protocol fixture\n');
   assert.equal((await execute('git', ['status', '--porcelain'], { cwd: project })).stdout, initialStatus, 'automatic workflow notes must stay outside the project');
-  await writeFile(join(root, 'result.json'), JSON.stringify({ status: 'passed', steps: result.steps.map(step => ({ id: step.id, status: step.status, summaryChars: step.handoff.summary.length })), nativeCore: true, modelCalls: 0 }, null, 2));
+  await writeFile(join(root, 'result.json'), JSON.stringify({ status: 'passed', steps: result.steps.map((step, i) => ({ id: step.id, status: step.status, tab: titles.get(step.tab), reportChars: reports[i].length })), nativeCore: true, modelCalls: 0 }, null, 2));
   console.log('Passed: same-terminal startup recovery, two simultaneous audit agents and a join across four steps, one real linked Core helper, verified delegated evidence, delayed durable results, zero terminal scraping, parent context, saved final report.');
   console.log('Artifacts: ' + root);
 } finally {
