@@ -79,7 +79,8 @@ test('metadata stays bounded for a 50-step join and escapes embedded line breaks
 });
 
 test('runner submits the packet from the frozen run to each fresh terminal and stores exactly what was sent', async () => {
-  const calls = [], definition = { id: 'task-packet', name: 'Original workflow', brief: '  Shared facts for every step.\n', steps: [step('a'), step('b', ['a'], 'off')] };
+  const restriction = 'Use only Codex for all work, including helpers.';
+  const calls = [], definition = { id: 'task-packet', name: 'Original workflow', brief: '  ' + restriction + '\n', steps: [step('a'), step('b', ['a'], 'off')] };
   const outputs = new Map();
   const result = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
   reset(async (cmd, args) => {
@@ -112,7 +113,8 @@ test('runner submits the packet from the frozen run to each fresh terminal and s
     assert.match(sends[i].at(-1), /may spawn subagents/);
     assert.match(sends[i].at(-1), /Only you publish the workflow handoff/);
     assert.match(sends[i].at(-1), /Workflow: "Original workflow"/);
-    assert.match(sends[i].at(-1), /## Workflow brief\n\n.*\n\nShared facts for every step\.\n\n## Your task/);
+    assert.match(sends[i].at(-1), /native or Core helper.*allowed agents and providers/);
+    assert.ok(sends[i].at(-1).includes('\n\n' + restriction + '\n\n## Your task'));
     assert.doesNotMatch(sends[i].at(-1), /Edited afterwards|Edited brief|Changed title/);
     assert.ok(sends[i].at(-1).includes(final.steps[i].prompt));
   }

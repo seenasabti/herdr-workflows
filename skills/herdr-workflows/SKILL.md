@@ -42,7 +42,7 @@ python3 <skill-directory>/scripts/agent_usage.py --agents claude,codex,cursor
 Pass the keys of the installed agents, or of the agents the request names. The check calls no model. Each figure comes from the agent's own CLI or files:
 
 - **Claude Code's** figures are live. A limit named for one model, such as "Current week (Fable)", applies only to steps on that model; the others apply to every Claude Code step.
-- **Codex's** figures come from its latest session that recorded them. `ageHours` says how old they are; figures more than a day old may miss use since then. A `limitReached` value means Codex has hit a limit.
+- **Codex's** figures come from the newest usage record across recent sessions. Check `ageHours`. Records more than a day old may miss recent use. A window that reset since the reading shows an estimated 0% and may miss use elsewhere. Treat a nonempty `limitReached` as an active limit.
 - **Cursor's** CLI reports no usage, so its headroom is unknown.
 
 Limits belong to each agent's account, not to the machine. If the workflow will run on a machine signed in to other accounts, treat the figures as unknown. Treat a missing figure, or one the helper couldn't read, as unknown too, never as spare capacity.
@@ -55,7 +55,7 @@ For each step, take its agent's most-used limit that applies to the step's model
 
 Don't count on a limit resetting during the run. A step that runs out of allowance usually ends without its result, which pauses the run.
 
-Give a moved step the same effort and speed, or the nearest levels its new agent lists. Cursor offers the current Claude and GPT models under the IDs Claude Code and Codex use, such as `claude-opus-5-5` and `gpt-6.2-sol`, so moving a step to Cursor usually changes only its `agent`. When several agents could take a step, prefer one with known room over Cursor, and remember that steps moved to Cursor draw on Cursor's plan.
+Preserve the user's explicit agent and model choices. Before moving a step, check the destination's applicable limits and verify the model ID, effort and speed against its installed catalog. Prefer an agent with known room and keep the same settings where supported. Never move work onto an exhausted agent. If no allowed alternative fits, keep the assignment and flag the risk.
 
 The figures describe the moment you check, not when the user starts the workflow, so include them in your report with their reset times.
 
@@ -82,6 +82,8 @@ Give concurrent edits disjoint file ownership. Add a dependency when steps may c
 
 Disjoint files are not always enough in a shared worktree. A step's build or type-check reads code another running step is halfway through changing, such as a shared package one step edits while another step's app imports it. Either add a dependency between them, or tell each step that a failure in files it doesn't own means wait and rerun, never fix them. Give a shared document one writer who collects changes through handoffs, or order its writers with dependencies.
 
+The Git index and current branch are shared too. When Git changes are authorized, order staging, commits and pushes with dependencies. Parallel editors can leave their changes unstaged for one checkpoint after they finish. Tell the checkpoint to verify the branch and staged diff, commit only the intended changes and preserve unrelated work. For separate commits, order the writers. Switch branches only after every step using the previous branch finishes, including readers. Make work on the new branch depend on the switch.
+
 A started workflow runs to its final product without a person. No step waits for, polls for or asks for a person's action, such as merging a pull request, deploying, approving, or running a check on production. When later work depends on such an action, build on the unfinished result instead: stack the next branch on the open pull request's branch, or take what you need from that branch. Put every action a person must take in the deliverable's release plan: the separate pull requests, their merge order, and what a person checks or does before and after each merge.
 
 ## Sizing steps and handoffs
@@ -96,7 +98,9 @@ When discovery determines later work, define what findings block the requested o
 
 ## Delegation within a step
 
-Each step agent may spawn subagents when they would help, within its permissions, budget and time limit. Herdr includes that permission at launch. Where the work benefits from independent investigation, name the concrete questions or disjoint work areas in the prompt and let the agent choose whether to delegate. The step agent verifies and integrates helper results, resolves discrepancies, and publishes the handoff. A helper can answer a question needed only by its parent. Give an output its own workflow step when another step needs a durable handoff or an independent retry. Honor any user request for solo work in the affected prompts.
+Write the user's allowed agents and any provider restrictions once in the `brief`, covering steps, native subagents and Herdr Core helpers. Use the full approved list, even when only some agents own steps. Include the single-agent fallback if the user couldn't be asked. For example, “Use only Codex for all work, including helpers. Work directly if you cannot verify that choice.” Put narrower restrictions or solo-work instructions in the affected prompts. Pass the same limits to helpers.
+
+Within those limits and the step's budget, permissions and time, let the agent decide whether to delegate a bounded question. The step agent verifies and integrates the answers and publishes the handoff. Give an output its own workflow step when another step needs a durable handoff or an independent retry.
 
 ## Handoffs
 
@@ -118,7 +122,7 @@ python3 <skill-directory>/scripts/create_workflow.py --file /tmp/my-workflow.jso
 python3 <skill-directory>/scripts/create_workflow.py --file /tmp/my-workflow.json
 ```
 
-The dry run writes nothing. Its `advice` flags long prompts, a long brief, text repeated across prompts and instructions to read a whole document; revise the definition where the advice applies.
+The dry run checks fields, dependencies and handoff requests offline. Its `advice` flags long prompts, a long brief, text repeated across prompts and instructions to read a whole document. Revise where applicable. Check the agent restrictions in the brief, execution settings against the target machine and Git ordering yourself.
 
 The helper opens the Workflows panel in an already selected `herdr-workflows` layout, submits a unique request and waits for the mod's receipt. The workflow appears in Library; the current draft stays intact. If a different layout is selected, report the required layout switch rather than switching the user's entire workspace silently. Honor `HERDR_APP_HOME` or pass `--app-home` for a custom installation.
 

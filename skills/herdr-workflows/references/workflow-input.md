@@ -8,7 +8,9 @@ A step receives the workflow brief, its own prompt, runtime task framing and the
 
 For example, two read-only walkthroughs named `setup` and `reviews` can each have `"upstream": []`. Give `decide` the parents `["setup", "reviews"]` so each walkthrough can send findings to the decision step. If a shared discovery step supplies necessary input, give both walkthroughs that same parent. Up to four ready nodes per run can work concurrently. List order gives priority when slots are full. Use dependencies for overlapping write scopes, shared mutable resources and requested sequencing.
 
-A running step may use subagents at its discretion within its own task, permissions, budget and time limit. The runtime supplies this instruction for all step agents. A helper reports to the step agent, which verifies its evidence, handles failures and publishes the combined result. Use native subagent tools when available, or direct parent-linked Herdr Core helpers on the same machine. A CLI without either option can do the work itself. Capture a user's solo-work requirement in the applicable step prompt. Delegation requires no extra workflow fields, graph nodes or reasoning tier.
+The `agent` field selects the step's launcher. State the approved agents and provider restrictions in the `brief` so they also reach executors choosing native subagents or parent-linked Herdr Core helpers on the same machine. Tell executors to pass those restrictions along and work directly if they cannot verify compliance. Put stricter step-specific limits, including solo work, in that step's prompt. The step agent verifies helper results and publishes the combined handoff within its own permissions, budget and time limit.
+
+For an authorized Git checkpoint after parallel edits, have each editor leave its changes unstaged. Give the checkpoint both parents, for example `"upstream": ["api", "ui"]` and `"upstreamRequests": {"api": "Which paths and checks belong to the API change?", "ui": "Which paths and checks belong to the UI change?"}`. Have it verify the branch, index and changes before committing only the intended work. Make the next branch switch wait for the checkpoint and any other users of that worktree.
 
 The receiving step can specify `"upstreamRequests": {"tests": "Which tests failed, and where?", "build": null}` when both IDs appear in its `upstream` list. Tests receives the question and Build only gates scheduling. Other connections inherit `upstreamContext`. With the `summary_files` default, the producer uses the consumer’s task preview. Each note is capped at 4,000 characters and joins share a 24,000-character detail budget. For an explicit question, the producer should supply the evidence or identify what is missing. A missing, malformed or null answer gives the consumer the question and a reference to the full result. For a join that needs separate audits, include each audit in `upstream`.
 
@@ -55,7 +57,7 @@ This example assumes inspection found Taskboard's task-list component and the pa
 ```json
 {
   "name": "Filter completed tasks in Taskboard",
-  "brief": "Project: Taskboard, a React/TypeScript task-list app. Outcome: let users hide completed tasks without losing them. Requirements: a labelled Hide completed checkbox, initially unchecked. Checked shows only incomplete tasks; unchecking restores every task in its original order. The filter changes the view only: task data, persistence and existing task actions stay as they are. A filtered view with no tasks shows No active tasks; the unfiltered empty state is unchanged. Checks: npm run typecheck, npm test -- --run, npm run lint.",
+  "brief": "Use only Codex for all work, including helpers. Work directly if you cannot verify that choice. Taskboard is a React/TypeScript task-list app. Add a labelled Hide completed checkbox, initially unchecked. Checking it shows incomplete tasks only. Unchecking it restores all tasks in their original order. Preserve task data, persistence and all task actions. If the filter hides every task, show No active tasks. Preserve the unfiltered empty state. Run npm run typecheck, npm test -- --run and npm run lint.",
   "steps": [
     {
       "id": "implement",
@@ -82,7 +84,7 @@ This example assumes inspection found Taskboard's task-list component and the pa
 }
 ```
 
-`codex` is an example program key. Choose an installed agent appropriate to the user's request. No model call happens during creation; the selected agent runs only when the user starts the workflow.
+Both examples assume the user allowed only Codex. Adapt the brief and step agents to the user's choices. The selected agent runs only when the user starts the workflow.
 
 ## Analysis-only example
 
@@ -91,7 +93,7 @@ In this example, finding and operating the control calls for different evidence 
 ```json
 {
   "name": "Assess Taskboard's completed-task filter",
-  "brief": "Project: Taskboard, a React/TypeScript task-list app. Outcome: a read-only usability assessment of the completed-task filter, a Hide completed checkbox in src/tasks/TaskList.tsx. Do not edit files. Distinguish behavior observed in a running preview from conclusions drawn from source.",
+  "brief": "Use only Codex for all work, including helpers. Work directly if you cannot verify that choice. Assess the usability of the Hide completed checkbox in src/tasks/TaskList.tsx in Taskboard, a React/TypeScript task-list app. Do not edit files. Distinguish behavior observed in a running preview from conclusions drawn from source.",
   "steps": [
     {
       "id": "control",
@@ -152,7 +154,9 @@ The complete request is limited to 200,000 UTF-16 code units, including its JSON
 
 ## Submission contract
 
-Normal use goes through `scripts/create_workflow.py`. Other local agents may use the same protocol:
+Use `scripts/create_workflow.py`. Both `--dry-run` and submission check the definition, including step fields, dependencies and handoff requests, before writing files or contacting Herdr. The mod validates the submitted request again. The runner checks installed agents and model settings at launch.
+
+Other local agents can follow the same protocol.
 
 1. Generate a unique request ID of 1–48 lowercase letters, digits, `_` or `-`, starting with a letter or digit.
 2. Atomically create `$HERDR_APP_HOME/data/herdr-workflows/requests/<id>.json` (default app home: `~/.config/herdr-app`). Envelope:

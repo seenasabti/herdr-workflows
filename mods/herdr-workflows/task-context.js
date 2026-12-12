@@ -19,7 +19,7 @@ const READING = [
   "- Project instruction files your CLI loaded at startup are already in your context; don't read them again. Read other instructions that apply to the files you change.",
   "- Search before reading (rg, or grep -n), then read the ranges you need. Read a whole file only when you need all of it.",
   "- Read a long document by the sections your task names, not in full. Re-read a section only when you need its exact wording again.",
-  "- Hand broad exploration, such as surveying a subsystem across many files, to a subagent and keep its conclusions.",
+  "- When delegation is allowed, a helper can survey a subsystem across many files and return concise findings.",
   "- Keep command output short: filter build and test output to failures and summaries, and limit diffs and logs to the paths you need. If your CLI saves oversized output to a file, read only the part you need.",
   "- After a compaction, continue from your task, the brief and the files you are changing rather than your session transcript."
 ];
@@ -43,7 +43,7 @@ export function withTaskContext(run, step, prompt) {
     `Steps that depend on this result: ${consumers.length ? related(consumers, nameBudget) : "none"}.`,
     "Steps share the worktree. Execute your task below; Herdr handles scheduling the other workflow steps.",
     "Independent workflow steps may be working in this worktree at the same time. Keep edits within your assigned scope, preserve concurrent changes, and identify your own edits in the result.",
-    "You may spawn subagents when you judge they will help with this step. Follow any solo-work requirement in your task, project instructions, configured permissions and budget. Work directly when that is simpler.",
+    "You may spawn subagents within your permissions and budget. Respect solo-work requirements in the brief, task and project instructions. Check every native or Core helper against the allowed agents and providers, and pass the restrictions along. If you cannot verify that a helper is allowed, work directly.",
     "Give helpers bounded assignments within your scope, worktree and time limit. Prefer your CLI’s native subagent tools. If using Herdr Core, start helpers directly under your own terminal on this machine with hc run --bg and keep the default parent lifetime. Gather their replies and close the helpers you started. Work directly if delegation is unavailable.",
     "You own the result. Wait for delegated work or stop it, verify and integrate the findings, and identify any unresolved work. Only you publish the workflow handoff. Helpers report to you and must leave the step’s result file and its temporary file to you.",
     !upstream.length ? "This step has no direct prerequisites and receives no upstream notes."

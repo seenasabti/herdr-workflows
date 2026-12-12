@@ -88,8 +88,9 @@ class SkillHelperTests(unittest.TestCase):
                 helper.request_envelope(self.workflow, request_id)
         with self.assertRaises(ValueError):
             helper.request_envelope({**self.workflow, "run": True}, "one")
-        with self.assertRaises(ValueError):
-            helper.request_envelope({**self.workflow, "steps": [{"prompt": "😀" * 100000}]}, "one")
+        oversized = [{**self.workflow["steps"][0], "id": f"s{i}", "prompt": "😀" * 8000} for i in range(13)]
+        with self.assertRaisesRegex(ValueError, "Request exceeds"):
+            helper.request_envelope({**self.workflow, "steps": oversized}, "one")
 
     def test_a_brief_is_accepted_and_bounded(self):
         envelope = helper.request_envelope({**self.workflow, "brief": "Branch release/2."}, "one")
@@ -97,6 +98,32 @@ class SkillHelperTests(unittest.TestCase):
         for brief in ["a" * 4001, ["facts"]]:
             with self.assertRaises(ValueError):
                 helper.request_envelope({**self.workflow, "brief": brief}, "one")
+
+    def test_invalid_steps_fail_before_publication_or_contacting_herdr(self):
+        step = self.workflow["steps"][0]
+        with patch.object(helper, "app_call") as app:
+            for change in [
+                {"id": "__proto__"}, {"id": "a b"}, {"id": "a" * 65}, {"name": " "}, {"agent": " codex"},
+                {"prompt": ""}, {"prompt": "😀" * 8001}, {"timeout": True}, {"timeout": 361}, {"model": None},
+                {"modelMode": "custom", "model": " "}, {"modelMode": "guess"}, {"upstreamContext": "all"},
+                {"upstream": "a"}, {"upstream": [{}]}, {"upstream": ["a"]}, {"upstreamRequests": []},
+                {"upstream": ["b", "b"]}, {"upstream": ["missing"]}, {"argv": ["--run"]},
+                *({"upstream": ["b"], "upstreamRequests": {"b": value}} for value in ["  ", False, "😀" * 251]),
+            ]:
+                workflow = {"name": "Test", "steps": [{**step, **change}, {**step, "id": "b"}]}
+                with self.subTest(change=list(change)), self.assertRaises(ValueError):
+                    helper.submit(workflow, "one", self.home)
+            app.assert_not_called()
+        self.assertFalse((self.home / "data").exists())
+
+    def test_valid_join_can_precede_its_parents_and_mix_questions_and_waits(self):
+        step = self.workflow["steps"][0]
+        join = {**step, "id": "join", "upstream": ["a", "b"], "timeout": 1.5,
+                "upstreamContext": "off", "upstreamRequests": {"a": "😀" * 250, "b": None}}
+        workflow = {"name": "Test", "brief": "😀" * 2000, "steps": [join, step, {**step, "id": "b"}]}
+        self.assertEqual(helper.request_envelope(workflow, "one")["workflow"], workflow)
+        with self.assertRaisesRegex(ValueError, "brief"):
+            helper.request_envelope({**workflow, "brief": workflow["brief"] + "!"}, "one")
 
     def test_advice_flags_long_prompts_repeated_background_and_whole_document_reads(self):
         shared = "Project: Meadow. " + "Shared background every step repeats. " * 8

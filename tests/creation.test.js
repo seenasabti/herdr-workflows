@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 const { reset, state, files, setFileWriter } = await import('./herdr-stub.js');
 const { creationPaths, normalizeCreationRequest, planCreation, consumeCreationRequest } = await import('../mods/herdr-workflows/creation.js');
 const LIBRARY = 'herdr-workflows.library.v1', DRAFT = 'herdr-workflows.draft.v1', RUNS = 'herdr-workflows.runs.v1';
@@ -109,6 +111,34 @@ test('invalid graphs, incomplete steps and oversized definitions are rejected be
     r => { r.workflow.brief = 'a'.repeat(4001); }, r => { r.workflow.brief = ['facts']; }, r => { r.workflow.id = 'chosen'; }
   ];
   for (const mutate of mutations) { const request = input(); mutate(request); assert.throws(() => normalizeCreationRequest('request-1', request)); }
+});
+
+test('the standalone dry run and the mod agree on dependencies and handoff requests', () => {
+  const helper = fileURLToPath(new URL('../skills/herdr-workflows/scripts/create_workflow.py', import.meta.url));
+  const [build, review] = input().workflow.steps;
+  for (const [steps, error] of [
+    [[{ ...review, upstreamRequests: { build: 'Which tests passed?' } }, build], null],
+    [[build, { ...review, upstreamRequests: { build: null } }], null],
+    [[{ ...build, upstream: ['review'] }, review], /cycle/i],
+    [[review], /missing.*build/i],
+    [[build, build], /duplicate.*build/i],
+    [[build, { ...review, upstream: [], upstreamRequests: { build: 'Evidence?' } }], /direct prerequisite/i],
+  ]) {
+    const request = input();
+    request.workflow.steps = steps;
+    const result = spawnSync('python3', [helper, '--dry-run', '--request-id', request.requestId],
+      { input: JSON.stringify(request.workflow), encoding: 'utf8', timeout: 10000 });
+    if (error) {
+      assert.throws(() => normalizeCreationRequest(request.requestId, request));
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(JSON.parse(result.stderr).message, error);
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+      const envelope = JSON.parse(result.stdout);
+      assert.deepEqual(envelope, request);
+      normalizeCreationRequest(request.requestId, envelope);
+    }
+  }
 });
 
 test('malformed acceptance receipts fail closed and still produce an error reply', async () => {

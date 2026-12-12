@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Submit one immutable workflow request and wait for the mod's acknowledgement."""
 import argparse
+from graphlib import CycleError, TopologicalSorter
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,9 @@ def same_json(left, right):
 
 
 BRIEF_LIMIT = 4000
+RESERVED_IDS = {"constructor", "prototype", "__proto__"}
+STEP_TEXT_LIMITS = {"name": 120, "prompt": 16000, "agent": 80, "model": 200, "speed": 24, "reasoningEffort": 24}
+STEP_FIELDS = set(STEP_TEXT_LIMITS) | {"id", "modelMode", "upstream", "upstreamContext", "upstreamRequests", "timeout"}
 BRIEF_ADVICE = 2500
 PROMPT_ADVICE = 6000
 WHOLE_DOCUMENT = re.compile(r"\bread\s+[`'\"]?([\w./-]+\.(?:md|mdx|markdown|txt))[`'\"]?\s*(?:first|in full|completely|end to end|fully)", re.I)
@@ -59,19 +63,78 @@ def advice(workflow):
     return notes
 
 
+def text_length(text):
+    """Match JavaScript string lengths, including characters outside the BMP."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def validate_steps(steps):
+    """Mirror the mod's creation checks offline. Installed capabilities are checked at run time."""
+    graph = {}
+    for index, step in enumerate(steps, 1):
+        if not isinstance(step, dict) or step.keys() - STEP_FIELDS:
+            raise ValueError(f"Step {index} must be an object with only supported step fields.")
+        key = step.get("id")
+        if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key) or key in RESERVED_IDS:
+            raise ValueError(f"Step {index} has an invalid ID.")
+        if key in graph:
+            raise ValueError(f"Duplicate step ID: {key}.")
+        for field, limit in STEP_TEXT_LIMITS.items():
+            value = step.get(field, "")
+            if not isinstance(value, str) or text_length(value) > limit:
+                raise ValueError(f"Step {key}: {field} must be text of at most {limit} characters.")
+            if field in ("name", "prompt", "agent") and not value.strip():
+                raise ValueError(f"Step {key}: {field} is required.")
+        if step["agent"] != step["agent"].strip():
+            raise ValueError(f"Step {key}: remove whitespace around the agent key.")
+        mode = step.get("modelMode", "default")
+        if mode not in ("default", "catalog", "custom") or (mode == "custom" and not step.get("model", "").strip()):
+            raise ValueError(f"Step {key}: use default, catalog or custom modelMode and provide a model for custom.")
+        timeout = step.get("timeout", 30)
+        if type(timeout) not in (int, float) or not 1 <= timeout <= 360:
+            raise ValueError(f"Step {key}: timeout must be 1–360 minutes.")
+        if step.get("upstreamContext", "summary_files") not in ("summary_files", "files", "off"):
+            raise ValueError(f"Step {key}: invalid upstreamContext.")
+        parents = step.get("upstream")
+        if not isinstance(parents, list) or not all(isinstance(parent, str) for parent in parents):
+            raise ValueError(f"Step {key}: upstream must be an array of step IDs.")
+        if len(set(parents)) != len(parents):
+            raise ValueError(f"Step {key}: duplicate prerequisite.")
+        graph[key] = parents
+        requests = step.get("upstreamRequests", {})
+        if not isinstance(requests, dict):
+            raise ValueError(f"Step {key}: upstreamRequests must be an object.")
+        for parent, question in requests.items():
+            if parent not in parents:
+                raise ValueError(f"Step {key}: handoff request for {parent} must refer to a direct prerequisite.")
+            if question is not None and (not isinstance(question, str) or not question.strip() or text_length(question) > 500):
+                raise ValueError(f"Step {key}: request for {parent} must be 1–500 characters or null to wait only.")
+
+    # A prerequisite can appear later in the array. TopologicalSorter would add missing ones implicitly.
+    for key, parents in graph.items():
+        for parent in parents:
+            if parent not in graph:
+                raise ValueError(f"Step {key}: missing prerequisite {parent}.")
+    try:
+        TopologicalSorter(graph).prepare()
+    except CycleError as error:
+        raise ValueError("Dependency cycle: " + " -> ".join(error.args[1])) from error
+
+
 def request_envelope(workflow, request_id):
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", request_id) or request_id in {"constructor", "prototype", "__proto__"}:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", request_id) or request_id in RESERVED_IDS:
         raise ValueError("Invalid request ID; use 1–48 lowercase letters, digits, underscores or hyphens.")
     if not isinstance(workflow, dict) or not {"name", "steps"} <= set(workflow) <= {"name", "brief", "steps"}:
         raise ValueError("Workflow must contain name and steps, and may contain brief; the mod assigns its ID.")
-    if "brief" in workflow and (not isinstance(workflow["brief"], str) or len(workflow["brief"]) > BRIEF_LIMIT):
+    if "brief" in workflow and (not isinstance(workflow["brief"], str) or text_length(workflow["brief"]) > BRIEF_LIMIT):
         raise ValueError(f"The brief must be text of at most {BRIEF_LIMIT} characters.")
-    if not isinstance(workflow["name"], str) or not workflow["name"].strip() or len(workflow["name"]) > 160:
+    if not isinstance(workflow["name"], str) or not workflow["name"].strip() or text_length(workflow["name"]) > 160:
         raise ValueError("Provide a workflow name of 1–160 characters.")
     if not isinstance(workflow["steps"], list) or not 1 <= len(workflow["steps"]) <= 50:
         raise ValueError("Provide 1–50 steps.")
+    validate_steps(workflow["steps"])
     envelope = {"schemaVersion": 1, "requestId": request_id, "workflow": workflow}
-    if len((json.dumps(envelope, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-16-le")) // 2 > 200000:
+    if text_length(json.dumps(envelope, ensure_ascii=False, sort_keys=True, indent=2) + "\n") > 200000:
         raise ValueError("Request exceeds 200000 characters.")
     return envelope
 
@@ -153,7 +216,7 @@ def main():
     parser.add_argument("--request-id", default=uuid.uuid4().hex, help="Reuse this ID after a timeout.")
     parser.add_argument("--app-home", type=Path, default=Path(os.environ.get("HERDR_APP_HOME", str(Path.home() / ".config/herdr-app"))))
     parser.add_argument("--timeout", type=float, default=20, help="Receipt wait in seconds, 1–60.")
-    parser.add_argument("--dry-run", action="store_true", help="Print the request and any advice without writing files or contacting Herdr.")
+    parser.add_argument("--dry-run", action="store_true", help="Validate the steps, dependencies and handoffs, then print the request and advice without writing files or contacting Herdr.")
     args = parser.parse_args()
     try:
         if not 1 <= args.timeout <= 60:

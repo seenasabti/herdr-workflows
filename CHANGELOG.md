@@ -11,10 +11,11 @@ The version is in `mods/herdr-workflows/mod.json`, and `package.json` matches it
 - Model lists stay current: Workflows rediscovers agents every 10 minutes while open and when you open the Agent or Model list after a minute. Codex's catalog comes from `codex debug models`, which refreshes it, instead of its cache file. A background check no longer disables **Run**.
 - A workflow **brief**: background every step needs, written once under the workflow name and added to each step's task. The skill helper and import accept it; it is limited to 4,000 characters.
 - `npm run context-report` shows, for each step of a run, Claude Code's context at the first turn, its peak, how often it compacted and what filled it.
-- The skill helper's `--dry-run` gives advice on long prompts, a long brief, text repeated across prompts and instructions to read a whole document.
+- The skill helper checks step fields, dependencies and handoff requests before submission. Its `--dry-run` performs the same checks offline and gives advice on long prompts, a long brief, repeated text and instructions to read a whole document.
 
 ### Changed
 
+- The workflow skill carries agent restrictions into helper instructions and orders Git operations that share a branch or index.
 - The workflow skill keeps plans in Herdr by default. For decisions that outlast a run, it reuses project documentation and asks before adding a new plan unless you already requested one.
 - Selected steps and connections now use the active Herdr theme’s accent. Agent rows, tabs and pane headers use matching tints from its terminal palette, with text contrast adjusted for light and dark backgrounds.
 - Every step is asked to use its context carefully: search before reading, read ranges and document sections rather than whole files, hand broad exploration to subagents, keep command output short, and not re-read instruction files its CLI already loaded. Steps in a measured run spent about 70% of their context before the first compaction on whole documents and broad source reads.
@@ -31,6 +32,7 @@ The version is in `mods/herdr-workflows/mod.json`, and `package.json` matches it
 
 ### Fixed
 
+- The usage helper compares Codex readings by event time across recent sessions, clears expired limit flags and keeps other agents' results when one check fails.
 - Switching workflows no longer adds the editor’s blank one-step draft to Library, including after a deletion. A draft with just a brief is now kept.
 - Long Agent, Model, Speed and Effort lists scroll. Their rows no longer shrink to fit a maximum height, which left nothing to scroll. A list opens at the selected option, and the arrow, Page Up/Down, Home and End keys keep the highlighted option in view.
 - A launch error whose message mentions "blocked" no longer marks the step **Needs input**. Only a CLI that Core reports as blocked does.
