@@ -3,11 +3,12 @@ import { h_flex, v_flex, Button } from "gpui-base";
 import { theme as herdrTheme } from "herdr";
 import { STATUS } from "./status.js";
 
-// Orange nodes and neutral actions are scoped to the Workflows panel.
+// Reserve the theme's accent pair for step selection. Controls stay neutral.
 export function workflowTheme() {
   const t = herdrTheme();
+  const hasAccent = t.accent && t.accent_foreground;
   return { ...t, accent: t.solid, accent_foreground: t.solid_foreground,
-    nodeAccent: "#fab387", nodeAccentForeground: "#11111b" };
+    nodeAccent: hasAccent ? t.accent : t.solid, nodeAccentForeground: hasAccent ? t.accent_foreground : t.solid_foreground };
 }
 
 export const titles = Object.fromEntries(Object.entries(STATUS).map(([status, { title }]) => [status, title]));

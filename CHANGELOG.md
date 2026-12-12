@@ -15,6 +15,7 @@ The version is in `mods/herdr-workflows/mod.json`, and `package.json` matches it
 
 ### Changed
 
+- Selected steps and connections now use the active Herdr theme’s accent. Agent rows, tabs and pane headers use matching tints from its terminal palette, with text contrast adjusted for light and dark backgrounds.
 - Every step is asked to use its context carefully: search before reading, read ranges and document sections rather than whole files, hand broad exploration to subagents, keep command output short, and not re-read instruction files its CLI already loaded. Steps in a measured run spent about 70% of their context before the first compaction on whole documents and broad source reads.
 - A handoff note to a consumer can hold 4,000 characters, up from 1,800, so a planning step can give each consumer its decisions and starting files.
 - The `herdr-workflows` skill writes the shared background into the brief and keeps step prompts to each step's scope, binding decisions, starting files and checks. It cites long documents by section, sizes steps by what they must read, and has a plan or audit step hand each consumer a map of the code.

@@ -5,8 +5,32 @@ const { div, PathBuilder, pathTo } = await import('./gpui-stub.js');
 const { default: Workflows } = await import('../mods/herdr-workflows/main.js');
 const { nodeView } = await import('../mods/herdr-workflows/node-view.js');
 const { reset, state } = await import('./herdr-stub.js');
+const { setTheme, theme } = await import('./ui-herdr-stub.js');
+const { workflowTheme } = await import('../mods/herdr-workflows/ui.js');
 PathBuilder.stroke = PathBuilder.fill = div;
 globalThis.window = { paint_path: div };
+
+test('graph edges, nodes and list numbers follow the active accent pair on redraw', t => {
+  t.after(() => setTheme());
+  const steps = ['a', 'b'].map((id, i) => ({ id, name: id, prompt: 'Check', agent: 'codex', upstream: i ? ['a'] : [] }));
+  const view = Object.assign(Object.create(Workflows.prototype), { w: { steps }, selected: 'a', agents: [], width: 500 });
+  const paths = [];
+  t.mock.method(window, 'paint_path', (_path, color) => { paths.push(color); return div(); });
+  for (const [accent, ink] of [['#20c997', '#101010'], ['#214c76', '#ffffff']]) {
+    setTheme({ accent, accent_foreground: ink });
+    const node = pathTo(nodeView(view, null, 400), el => el.id === 'wf-node-a').at(-1);
+    const row = pathTo(view.linearView(null), el => el.id === 'wf-step-a').at(-1);
+    assert.deepEqual(paths.slice(-2), [accent, accent]);
+    assert.equal(node.values.border_color, accent);
+    assert.equal(row.values.border_color, accent);
+    assert.equal(row.nodes[0].values.bg, accent);
+    assert.equal(row.nodes[0].values.text_color, ink);
+    assert.equal(workflowTheme().accent, theme().solid);
+  }
+  setTheme({ accent: '#555555' });
+  assert.equal(workflowTheme().nodeAccent, theme().solid);
+  assert.equal(workflowTheme().nodeAccentForeground, theme().solid_foreground);
+});
 
 test('graph and list hovers show the current authored TL;DR or a step-specific legacy sentence', () => {
   const brief = 'Work in the selected project. Deliver the release.';

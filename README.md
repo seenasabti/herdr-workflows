@@ -43,9 +43,9 @@ The repository and local checkout are named `herdr-workflows`. The layout and pr
 
 ## Use
 
-Each running agent gets a persistent Catppuccin pastel color, matched across its sidebar row, tab and pane header. New agents use unused colors first; after the saved palette is exhausted, colors are reused deterministically. The palette follows the custom Oh My Zsh theme, with a small gap between sidebar agents.
+Workflows follows the active Herdr theme. Selected steps and their connections use the theme’s accent color. Buttons and other controls use its neutral colors.
 
-The Workflows panel uses Catppuccin Peach for node selection highlights. Action icons, buttons and control focus states use separate neutral colors from the active theme; surface and status colors also follow that theme.
+Each agent’s sidebar row, tab and pane header share a tint drawn from the theme’s terminal palette. Switching themes updates all three together. Switch back and the agent gets its previous tint. On the first upgrade, existing agents may change color as Workflows moves them to the active palette.
 
 1. Open **Workflows** and create a workflow, or try the **Plan → Build → Review** starter.
 2. Select each step to configure its prompt and agent. Open **Wait for other steps** and connect the prerequisites. For each connected parent, choose **Request evidence** to enter a question, **Wait only** to enforce order, or **Default** to use the step’s upstream context setting. For example, Release can ask Tests for failing test names while waiting for Build to finish.
