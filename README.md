@@ -7,6 +7,7 @@ Build and run multi-step agent workflows in a [Herdr Desktop](https://herdr.dev)
 - Connect steps in a graph or list. Up to four independent steps run at once.
 - Pick the agent, model, speed and reasoning effort for each step, using Claude Code, Codex or Cursor.
 - Pass each step's findings to the steps that need them.
+- Describe a feature and let the included [skill](#create-workflows-with-the-skill) write the workflow for you.
 - Follow runs in **Activity**, where you can pause, answer a blocked agent, retry or cancel.
 
 ## Install
@@ -38,9 +39,22 @@ herdr-app do layout.switch '{"name":"herdr-workflows"}'
 2. Select each step to set its prompt and agent, and connect the steps it waits for.
 3. Save, then choose **Run**. Each step opens in its own tab in the selected worktree.
 
-An agent can also write the workflow for you. Copy `skills/herdr-workflows/` into `~/.claude/skills/` or `~/.codex/skills/`, then describe the feature with `/herdr-workflows` in Claude Code or `$herdr-workflows` in Codex. The result is saved in **Library** for you to review and run.
-
 The [guide](docs/guide.md) covers handoffs, timeouts, result recovery, stored data and the skill in detail.
+
+## Create workflows with the skill
+
+The `herdr-workflows` skill lets Claude Code or Codex build a workflow from a description. Install it from this checkout:
+
+```sh
+mkdir -p ~/.claude/skills && cp -R skills/herdr-workflows ~/.claude/skills/   # Claude Code
+mkdir -p ~/.codex/skills && cp -R skills/herdr-workflows ~/.codex/skills/     # Codex
+```
+
+Then ask for what you want, with `/herdr-workflows` in Claude Code or `$herdr-workflows` in Codex:
+
+> /herdr-workflows create a workflow for adding Markdown export, including empty-note handling and tests
+
+It inspects your project, asks which agents it may use, and picks a model for each step. The workflow is saved in **Library** for you to review and run. It needs Python 3.9+ and Herdr open with the `herdr-workflows` layout.
 
 ## Development
 
